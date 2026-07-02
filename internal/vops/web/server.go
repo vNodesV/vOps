@@ -483,7 +483,7 @@ func New(d *db.DB, enricher *intel.Enricher, ingester *ingest.Ingester, cfg conf
 
 	s.httpSrv = &http.Server{
 		Addr:         fmt.Sprintf("%s:%d", cfg.VOps.BindAddress, cfg.VOps.Port),
-		Handler:      s.debugHTTPMiddleware(withRequestID(securityHeaders(withCSRF(mux)))),
+		Handler:      s.debugHTTPMiddleware(withRequestID(securityHeaders(withCSRF(mux, cfg.VOps.BasePath)))),
 		ReadTimeout:  readTimeout,
 		WriteTimeout: writeTimeout,
 	}

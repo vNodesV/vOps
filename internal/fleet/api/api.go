@@ -621,7 +621,8 @@ func (h *Handlers) HandleVMHistory(w http.ResponseWriter, r *http.Request) {
 	}
 	pts, err := opsdb.GetVMHistory(h.db, name, hours)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		logging.Print("ERR", "fleet/api", "vm history failed", logging.F("name", name), logging.F("err", err))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
 	if pts == nil {

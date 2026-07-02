@@ -447,8 +447,8 @@ func (s *Server) Start(ctx context.Context) error {
 			debugPort = p
 		}
 		go func() {
-			applog.Print("INFO", "debug", "pprof_server_started", applog.F("addr", ":"+debugPort))
-			if err := http.ListenAndServe(":"+debugPort, http.DefaultServeMux); err != nil { //nolint:gosec // G114: debug server intentionally uses default timeouts
+			applog.Print("INFO", "debug", "pprof_server_started", applog.F("addr", "127.0.0.1:"+debugPort))
+			if err := http.ListenAndServe("127.0.0.1:"+debugPort, http.DefaultServeMux); err != nil { //nolint:gosec // G114: debug server intentionally uses default timeouts
 				applog.Print("ERROR", "debug", "pprof_server_error", applog.F("error", err.Error()))
 			}
 		}()

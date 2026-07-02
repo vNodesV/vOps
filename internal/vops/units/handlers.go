@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/vNodesV/vOps/internal/logging"
 )
 
 // safeCosmosPath validates an absolute Unix path for cosmovisor_path.
@@ -121,7 +123,8 @@ const unitCols = `id, name, chain_name, chain_id, network_type, node_type,
 func (h *Handlers) HandleList(w http.ResponseWriter, _ *http.Request) {
 	rows, err := h.db.Query(`SELECT ` + unitCols + ` FROM units ORDER BY chain_name, name`)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		logging.Print("ERR", "units", "list failed", logging.F("err", err))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
 	// Materialize before closing rows. With MaxOpenConns=1, calling latestStatus
@@ -149,7 +152,8 @@ func (h *Handlers) HandleList(w http.ResponseWriter, _ *http.Request) {
 func (h *Handlers) HandleResetStatus(w http.ResponseWriter, _ *http.Request) {
 	res, err := h.db.Exec(`DELETE FROM unit_status`)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		logging.Print("ERR", "units", "reset-status delete failed", logging.F("err", err))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
 	n, _ := res.RowsAffected()
@@ -160,12 +164,14 @@ func (h *Handlers) HandleResetStatus(w http.ResponseWriter, _ *http.Request) {
 // POST /api/v1/units/reset-all
 func (h *Handlers) HandleResetAll(w http.ResponseWriter, _ *http.Request) {
 	if _, err := h.db.Exec(`DELETE FROM unit_status`); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "clear status: " + err.Error()})
+		logging.Print("ERR", "units", "reset-all status delete failed", logging.F("err", err))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
 	res, err := h.db.Exec(`DELETE FROM units`)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "clear units: " + err.Error()})
+		logging.Print("ERR", "units", "reset-all units delete failed", logging.F("err", err))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
 	n, _ := res.RowsAffected()
@@ -184,7 +190,8 @@ func (h *Handlers) HandleGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		logging.Print("ERR", "units", "get failed", logging.F("err", err))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
 	st := latestStatus(h.db, name)
@@ -249,7 +256,8 @@ func (h *Handlers) HandleCreate(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusConflict, map[string]string{"error": "unit name already exists"})
 			return
 		}
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		logging.Print("ERR", "units", "create failed", logging.F("err", err))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]string{"ok": "created", "name": u.Name})
@@ -285,7 +293,8 @@ func (h *Handlers) HandleUpdate(w http.ResponseWriter, r *http.Request) {
 		u.Valoper, u.State, u.Notes, name,
 	)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		logging.Print("ERR", "units", "update failed", logging.F("err", err))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
@@ -302,7 +311,8 @@ func (h *Handlers) HandleDelete(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	res, err := h.db.Exec(`DELETE FROM units WHERE name=?`, name)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		logging.Print("ERR", "units", "delete failed", logging.F("err", err))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
@@ -341,7 +351,8 @@ func (h *Handlers) HandlePushStatus(w http.ResponseWriter, r *http.Request) {
 		st.VotingPower, st.GovPending, serviceActive, st.UpgradeName, st.UpgradeHeight, st.Error,
 	)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		logging.Print("ERR", "units", "pushstatus failed", logging.F("err", err))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"ok": "recorded"})
@@ -360,7 +371,8 @@ func (h *Handlers) HandleStatusHistory(w http.ResponseWriter, r *http.Request) {
 		WHERE unit_name = ?
 		ORDER BY polled_at DESC LIMIT 100`, name)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		logging.Print("ERR", "units", "status-history query failed", logging.F("err", err))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
 	defer rows.Close()

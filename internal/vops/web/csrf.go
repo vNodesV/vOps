@@ -17,7 +17,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"net/http"
-	"strings"
 )
 
 const (
@@ -72,7 +71,7 @@ func clearCSRFCookie(w http.ResponseWriter) {
 // On safe-method requests where the cookie is absent (e.g. a user whose session
 // pre-dates this middleware), a new token is silently issued so that subsequent
 // mutations succeed without requiring a re-login.
-func withCSRF(next http.Handler) http.Handler {
+func withCSRF(next http.Handler, basePath string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodGet, http.MethodHead, http.MethodOptions:
@@ -87,7 +86,7 @@ func withCSRF(next http.Handler) http.Handler {
 		}
 
 		// The login POST has no session/cookie yet — exempt it.
-		if r.URL.Path == "/login" || strings.HasSuffix(r.URL.Path, "/login") {
+		if r.URL.Path == "/login" || (basePath != "" && r.URL.Path == basePath+"/login") {
 			next.ServeHTTP(w, r)
 			return
 		}

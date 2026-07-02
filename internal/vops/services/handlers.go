@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/vNodesV/vOps/internal/logging"
 )
 
 // Handlers provides CRUD operations for the services registry.
@@ -53,7 +55,8 @@ func (h *Handlers) HandleList(w http.ResponseWriter, _ *http.Request) {
 		SELECT id, name, service_type, vm_name, datacenter, chain_id, state, config, created_at, updated_at
 		FROM services ORDER BY id ASC`)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		logging.Print("ERR", "services", "list failed", logging.F("err", err))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
 	defer rows.Close()
@@ -110,7 +113,8 @@ func (h *Handlers) HandleCreate(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusConflict, map[string]string{"error": "service name already exists"})
 			return
 		}
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		logging.Print("ERR", "services", "create failed", logging.F("err", err))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
 	id, _ := res.LastInsertId()
@@ -137,7 +141,8 @@ func (h *Handlers) HandleGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		logging.Print("ERR", "services", "get failed", logging.F("err", err))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
 	s.Config = json.RawMessage(cfg)
@@ -187,7 +192,8 @@ func (h *Handlers) HandleUpdate(w http.ResponseWriter, r *http.Request) {
 		WHERE id=?`,
 		req.VMName, req.Datacenter, req.ChainID, req.State, cfg, now, id)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		logging.Print("ERR", "services", "update failed", logging.F("err", err))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
 	n, _ := res.RowsAffected()
@@ -211,7 +217,8 @@ func (h *Handlers) HandleDelete(w http.ResponseWriter, r *http.Request) {
 	// deletes that would return 200 even when the service does not exist.
 	var count int
 	if scanErr := h.db.QueryRow("SELECT COUNT(1) FROM services WHERE id=?", id).Scan(&count); scanErr != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": scanErr.Error()})
+		logging.Print("ERR", "services", "delete count failed", logging.F("err", scanErr))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
 	if count == 0 {
@@ -220,7 +227,8 @@ func (h *Handlers) HandleDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	_, _ = h.db.Exec("DELETE FROM service_status WHERE service_id=?", id)
 	if _, err := h.db.Exec("DELETE FROM services WHERE id=?", id); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		logging.Print("ERR", "services", "delete failed", logging.F("err", err))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": id})
@@ -258,7 +266,8 @@ func (h *Handlers) HandlePushStatus(w http.ResponseWriter, r *http.Request) {
 		INSERT INTO service_status (service_id, polled_at, online, metrics) VALUES (?, ?, ?, ?)`,
 		id, now, online, metrics)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		logging.Print("ERR", "services", "pushstatus failed", logging.F("err", err))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
 	// Update state on the parent service.

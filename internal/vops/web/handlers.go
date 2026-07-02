@@ -73,10 +73,7 @@ func (s *Server) handleAPIBackupAndIngest(w http.ResponseWriter, r *http.Request
 	out, err := exec.CommandContext(ctx, bin, args...).CombinedOutput() //nolint:gosec
 	if err != nil {
 		logging.Print("ERR", "web", "backup failed", logging.F("err", err), logging.F("output", string(out)))
-		writeJSON(w, http.StatusInternalServerError, map[string]string{
-			"error":  fmt.Sprintf("backup failed: %v", err),
-			"output": string(out),
-		})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "backup failed"})
 		return
 	}
 
@@ -91,7 +88,6 @@ func (s *Server) handleAPIBackupAndIngest(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, map[string]any{
 		"processed": processed,
 		"summary":   sum,
-		"output":    string(out),
 	})
 }
 
@@ -551,7 +547,7 @@ type multiProbeResult struct {
 // result. Blocks for up to ~10 s. ctx cancellation is respected.
 func checkHostProbe(ctx context.Context, targetURL, node string) locResult {
 	shortNode := strings.TrimSuffix(node, ".node.check-host.net")
-	client := &http.Client{Timeout: 5 * time.Second}
+	client := &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 	// Submit.
 	q := url.Values{"host": {targetURL}, "node": {node}}
@@ -777,7 +773,7 @@ func (s *Server) handleAPIProbe(w http.ResponseWriter, r *http.Request) {
 
 // probeURL probes a single URL and returns the result and URL.
 func probeURL(url string) (locResult, string) {
-	client := &http.Client{Timeout: 5 * time.Second}
+	client := &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	start := time.Now()
 	resp, err := client.Get(url) //nolint:noctx
 	lat := time.Since(start).Milliseconds()
@@ -795,7 +791,7 @@ func probeURL(url string) (locResult, string) {
 // localProbe tries candidate URLs for host in order, returning the first 2xx
 // result (or first reachable non-2xx as fallback) plus the URL that was used.
 func localProbe(host string) (locResult, string) {
-	client := &http.Client{Timeout: 5 * time.Second}
+	client := &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	var fallbackR *locResult
 	var fallbackURL string
 	for _, target := range []string{

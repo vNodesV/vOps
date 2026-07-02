@@ -72,7 +72,7 @@ export const triggerIngest = () =>
   apiPost<{ ok: boolean; count: number }>('/api/v1/ingest');
 
 export const triggerBackupAndIngest = () =>
-  apiPost<{ processed: number; output: string }>('/api/v1/ingest/backup', {});
+  apiPost<{ processed: number }>('/api/v1/ingest/backup', {});
 
 export const getIngestStats = () =>
   apiFetch<ArchiveStats>('/api/v1/ingest/stats');

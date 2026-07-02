@@ -63,7 +63,8 @@ func sshKeyPaths() (priv, pub string, err error) {
 func (s *Server) handleAPIGetSSHPubKey(w http.ResponseWriter, _ *http.Request) {
 	privPath, pubPath, err := sshKeyPaths()
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		logging.Print("ERR", "settings", "sshKeyPaths failed", logging.F("err", err))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
 

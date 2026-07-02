@@ -194,7 +194,8 @@ func (s *Server) handleAPIBannedUnban(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.autoBan.UnbanIP(ip); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		logging.Print("ERR", "autoban", "UnbanIP failed", logging.F("ip", ip), logging.F("err", err))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})

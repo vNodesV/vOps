@@ -76,7 +76,8 @@ func (h *Handlers) HandleList(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.db.Query(
 		`SELECT id, name, url, datacenter, status, last_seen, created_at FROM vprox_instances ORDER BY name`)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		logging.Print("ERR", "multiprox", "list failed", logging.F("err", err))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
 	defer rows.Close()
@@ -127,7 +128,8 @@ func (h *Handlers) HandleCreate(w http.ResponseWriter, r *http.Request) {
 		`INSERT INTO vprox_instances (name, url, api_key, datacenter) VALUES (?,?,?,?)`,
 		req.Name, req.URL, encKey, req.Datacenter)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		logging.Print("ERR", "multiprox", "create failed", logging.F("name", req.Name), logging.F("err", err))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]string{"ok": "registered"})
@@ -138,7 +140,8 @@ func (h *Handlers) HandleDelete(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	result, err := h.db.Exec(`DELETE FROM vprox_instances WHERE name = ?`, name)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		logging.Print("ERR", "multiprox", "delete failed", logging.F("name", name), logging.F("err", err))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
 	n, _ := result.RowsAffected()
@@ -200,7 +203,8 @@ func (h *Handlers) HandlePing(w http.ResponseWriter, r *http.Request) {
 func (h *Handlers) HandlePingAll(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.db.Query(`SELECT name, url, api_key FROM vprox_instances`)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		logging.Print("ERR", "multiprox", "ping-all query failed", logging.F("err", err))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
 	type row struct{ name, url, apiKey string }
@@ -318,7 +322,8 @@ func (h *Handlers) HandleUpdate(w http.ResponseWriter, r *http.Request) {
 		body.URL, name, encKey, name, body.Datacenter, name, name,
 	)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		logging.Print("ERR", "multiprox", "update failed", logging.F("name", name), logging.F("err", err))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
 	n, _ := result.RowsAffected()

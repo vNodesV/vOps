@@ -9,6 +9,7 @@ import (
 
 	"github.com/vNodesV/vOps/internal/fleet/config"
 	fleetssh "github.com/vNodesV/vOps/internal/fleet/ssh"
+	"github.com/vNodesV/vOps/internal/logging"
 	"github.com/vNodesV/vOps/internal/vops/ctxkeys"
 	opsdb "github.com/vNodesV/vOps/internal/vops/db"
 )
@@ -99,7 +100,8 @@ func (h *Handlers) HandleListDomains(w http.ResponseWriter, r *http.Request) {
 	}
 	domains, err := ListDomains(client)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		logging.Print("ERR", "vm", "ListDomains failed", logging.F("host", hostName), logging.F("err", err))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"host": hostName, "domains": domains})
@@ -134,7 +136,8 @@ func (h *Handlers) HandleDomainAction(w http.ResponseWriter, r *http.Request) {
 	}
 	out, err := DomainAction(client, domainName, req.Action)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		logging.Print("ERR", "vm", "DomainAction failed", logging.F("host", hostName), logging.F("domain", domainName), logging.F("err", err))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"result": out})
@@ -159,7 +162,8 @@ func (h *Handlers) HandleDomainStats(w http.ResponseWriter, r *http.Request) {
 	}
 	stats, err := DomainStats(client, domainName)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		logging.Print("ERR", "vm", "DomainStats failed", logging.F("host", hostName), logging.F("domain", domainName), logging.F("err", err))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"host": hostName, "domain": domainName, "stats": stats})
@@ -182,7 +186,8 @@ func (h *Handlers) HandleListSnapshots(w http.ResponseWriter, r *http.Request) {
 	}
 	snaps, err := ListSnapshots(client, domainName)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		logging.Print("ERR", "vm", "ListSnapshots failed", logging.F("host", hostName), logging.F("domain", domainName), logging.F("err", err))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
 	if snaps == nil {
@@ -216,7 +221,8 @@ func (h *Handlers) HandleCreateSnapshot(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if err := CreateSnapshot(client, domainName, req.Name); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		logging.Print("ERR", "vm", "CreateSnapshot failed", logging.F("host", hostName), logging.F("domain", domainName), logging.F("err", err))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"result": "created"})
@@ -238,7 +244,8 @@ func (h *Handlers) HandleRevertSnapshot(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if err := RevertSnapshot(client, domainName, snapName); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		logging.Print("ERR", "vm", "RevertSnapshot failed", logging.F("host", hostName), logging.F("domain", domainName), logging.F("snap", snapName), logging.F("err", err))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"result": "reverted"})
@@ -260,7 +267,8 @@ func (h *Handlers) HandleDeleteSnapshot(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if err := DeleteSnapshot(client, domainName, snapName); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		logging.Print("ERR", "vm", "DeleteSnapshot failed", logging.F("host", hostName), logging.F("domain", domainName), logging.F("snap", snapName), logging.F("err", err))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"result": "deleted"})
@@ -315,7 +323,8 @@ func (h *Handlers) HandleListNetworks(w http.ResponseWriter, r *http.Request) {
 	}
 	nets, err := ListNetworks(client)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		logging.Print("ERR", "vm", "ListNetworks failed", logging.F("host", hostName), logging.F("err", err))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
 	if nets == nil {
@@ -341,7 +350,8 @@ func (h *Handlers) HandleDomainInterfaces(w http.ResponseWriter, r *http.Request
 	}
 	ifaces, err := ListDomainInterfaces(client, domainName)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		logging.Print("ERR", "vm", "ListDomainInterfaces failed", logging.F("host", hostName), logging.F("domain", domainName), logging.F("err", err))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
 	if ifaces == nil {
@@ -385,7 +395,8 @@ func (h *Handlers) HandleDeleteDomain(w http.ResponseWriter, r *http.Request) {
 	}
 	h.audit(actor, "vm.delete", "domain", domainName, opErr)
 	if opErr != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": opErr.Error()})
+		logging.Print("ERR", "vm", "UndefineVM failed", logging.F("host", hostName), logging.F("domain", domainName), logging.F("err", opErr))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"result": "deleted"})
@@ -438,7 +449,8 @@ func (h *Handlers) HandleResizeDomain(w http.ResponseWriter, r *http.Request) {
 	}
 	h.audit(actor, "vm.resize", "domain", domainName, opErr)
 	if opErr != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": opErr.Error()})
+		logging.Print("ERR", "vm", "resize failed", logging.F("host", hostName), logging.F("domain", domainName), logging.F("err", opErr))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"result": "resized"})
@@ -537,7 +549,8 @@ func (h *Handlers) HandleCreateDomain(w http.ResponseWriter, r *http.Request) {
 	}
 	h.audit(actor, "vm.create."+req.Mode, "domain", req.Name, opErr)
 	if opErr != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": opErr.Error()})
+		logging.Print("ERR", "vm", "create domain failed", logging.F("host", hostName), logging.F("name", req.Name), logging.F("err", opErr))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]string{"result": "created", "name": req.Name})
@@ -584,7 +597,8 @@ func (h *Handlers) HandleListDisks(w http.ResponseWriter, r *http.Request) {
 	}
 	disks, err := ListDomainDisks(client, domainName)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		logging.Print("ERR", "vm", "ListDomainDisks failed", logging.F("host", hostName), logging.F("domain", domainName), logging.F("err", err))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
 	if disks == nil {
@@ -625,7 +639,8 @@ func (h *Handlers) HandleResizeDisk(w http.ResponseWriter, r *http.Request) {
 	}
 	h.audit(actor, "vm.disk.resize", "domain", domainName, opErr)
 	if opErr != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": opErr.Error()})
+		logging.Print("ERR", "vm", "ResizeDisk failed", logging.F("host", hostName), logging.F("domain", domainName), logging.F("err", opErr))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"result": "resized"})
@@ -648,7 +663,8 @@ func (h *Handlers) HandleGuestAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	present, err := CheckGuestAgent(client, domainName)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		logging.Print("ERR", "vm", "CheckGuestAgent failed", logging.F("host", hostName), logging.F("domain", domainName), logging.F("err", err))
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"host": hostName, "domain": domainName, "present": present})
