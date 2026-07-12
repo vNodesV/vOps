@@ -932,7 +932,7 @@ func (s *Server) handleAPISever(w http.ResponseWriter, r *http.Request) {
 	severed, err := conntrack.Sever(ip)
 	if err != nil {
 		logging.Print("ERR", "web", "conntrack sever failed", logging.F("ip", ip), logging.F("err", err))
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "sever failed: " + err.Error()})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "sever failed"})
 		return
 	}
 

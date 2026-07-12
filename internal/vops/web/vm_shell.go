@@ -84,6 +84,7 @@ func (s *Server) HandleVMShell(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer conn.Close()
+	conn.SetReadLimit(512 * 1024)
 
 	// Dial SSH, using ProxyJump if required.
 	var sshClient *fleetssh.Client

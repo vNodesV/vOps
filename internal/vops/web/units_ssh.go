@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	fleetssh "github.com/vNodesV/vOps/internal/fleet/ssh"
@@ -56,10 +57,13 @@ func (s *Server) handleUnitLogStream(w http.ResponseWriter, r *http.Request) {
 	}
 	// Remove the global write deadline — log streaming must run indefinitely.
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
+	var wMu sync.Mutex
 	sendEvent := func(step, msg string) {
 		b, _ := json.Marshal(map[string]string{"step": step, "msg": msg})
+		wMu.Lock()
 		fmt.Fprintf(w, "data: %s\n\n", b)
 		flusher.Flush()
+		wMu.Unlock()
 	}
 
 	if s.fleetSvc == nil {
@@ -200,10 +204,13 @@ func (s *Server) handleUnitDeploy(w http.ResponseWriter, r *http.Request) {
 	}
 	// Remove the global write deadline — deploy streaming must run indefinitely.
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
+	var wMu sync.Mutex
 	sendEvent := func(step, msg string) {
 		b, _ := json.Marshal(map[string]string{"step": step, "msg": msg})
+		wMu.Lock()
 		fmt.Fprintf(w, "data: %s\n\n", b)
 		flusher.Flush()
+		wMu.Unlock()
 	}
 
 	if s.fleetSvc == nil {

@@ -35,9 +35,9 @@ var bareValueRe = regexp.MustCompile(`^[A-Za-z0-9._:/@+\-]+$`)
 //
 // Example:
 //
-//	10:23AM INF finalizing commit height=23116134 module=consensus
+//	2026-07-12T10:23:45-04:00 INF finalizing commit height=23116134 module=consensus
 func Line(level, module, event string, fields ...Field) string {
-	ts := time.Now().Local().Format("3:04PM")
+	ts := time.Now().Local().Format("2006-01-02T15:04:05Z07:00")
 	level = strings.ToUpper(strings.TrimSpace(level))
 	if level == "" {
 		level = "INFO"

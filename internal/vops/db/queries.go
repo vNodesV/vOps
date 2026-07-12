@@ -116,9 +116,11 @@ type BlockedIP struct {
 // IP accounts
 // ---------------------------------------------------------------------------
 
-// UpsertIPAccount inserts or replaces the given IP account row.
+// UpsertIPAccount inserts or updates the given IP account row.
+// Uses ON CONFLICT DO UPDATE so existing fields not in the VALUES clause
+// are preserved (unlike INSERT OR REPLACE which resets unset columns).
 func (d *DB) UpsertIPAccount(a *IPAccount) error {
-	const q = `INSERT OR REPLACE INTO ip_accounts (
+	const q = `INSERT INTO ip_accounts (
 		ip, first_seen, last_seen, total_requests, ratelimit_events,
 		country, asn, org, hostnames, open_ports, services,
 		vt_malicious, vt_data, abuse_score, abuse_data, shodan_data,
@@ -132,7 +134,35 @@ func (d *DB) UpsertIPAccount(a *IPAccount) error {
 		?, ?, ?,
 		?, ?, ?,
 		?, ?, ?, ?, ?, ?, ?
-	)`
+	) ON CONFLICT(ip) DO UPDATE SET
+		first_seen        = COALESCE(first_seen, excluded.first_seen),
+		last_seen         = COALESCE(excluded.last_seen, last_seen),
+		total_requests    = COALESCE(excluded.total_requests, total_requests),
+		ratelimit_events  = COALESCE(excluded.ratelimit_events, ratelimit_events),
+		country           = COALESCE(excluded.country, country),
+		asn               = COALESCE(excluded.asn, asn),
+		org               = COALESCE(excluded.org, org),
+		hostnames         = COALESCE(excluded.hostnames, hostnames),
+		open_ports        = COALESCE(excluded.open_ports, open_ports),
+		services          = COALESCE(excluded.services, services),
+		vt_malicious      = COALESCE(excluded.vt_malicious, vt_malicious),
+		vt_data           = COALESCE(excluded.vt_data, vt_data),
+		abuse_score       = COALESCE(excluded.abuse_score, abuse_score),
+		abuse_data        = COALESCE(excluded.abuse_data, abuse_data),
+		shodan_data       = COALESCE(excluded.shodan_data, shodan_data),
+		threat_score      = COALESCE(excluded.threat_score, threat_score),
+		threat_flags      = COALESCE(excluded.threat_flags, threat_flags),
+		intel_updated_at  = COALESCE(excluded.intel_updated_at, intel_updated_at),
+		notes             = COALESCE(excluded.notes, notes),
+		tags              = COALESCE(excluded.tags, tags),
+		status            = COALESCE(excluded.status, status),
+		rdns              = COALESCE(excluded.rdns, rdns),
+		abuse_email       = COALESCE(excluded.abuse_email, abuse_email),
+		moniker           = COALESCE(excluded.moniker, moniker),
+		chain_id          = COALESCE(excluded.chain_id, chain_id),
+		ping_ms           = COALESCE(excluded.ping_ms, ping_ms),
+		protocol          = COALESCE(excluded.protocol, protocol),
+		osint_updated_at  = COALESCE(excluded.osint_updated_at, osint_updated_at)`
 	_, err := d.Exec(q,
 		a.IP, a.FirstSeen, a.LastSeen, a.TotalRequests, a.RatelimitEvents,
 		a.Country, a.ASN, a.Org, a.Hostnames, a.OpenPorts, a.Services,
@@ -284,39 +314,48 @@ func (d *DB) CountSearchIPAccounts(query string) (int64, error) {
 // Blocked IPs
 // ---------------------------------------------------------------------------
 
-// BlockIP inserts a blocked_ips row and sets ip_accounts.status to "blocked".
+// BlockIP inserts a blocked_ips row and sets ip_accounts.status to "blocked",
+// both inside a single transaction to prevent partial state on crash.
 func (d *DB) BlockIP(ip, reason string) error {
+	tx, err := d.Begin()
+	if err != nil {
+		return fmt.Errorf("block ip %s: begin tx: %w", ip, err)
+	}
+	defer tx.Rollback() // no-op after commit
+
 	now := time.Now().UTC().Format(time.RFC3339)
-	_, err := d.Exec(
+	if _, err := tx.Exec(
 		`INSERT INTO blocked_ips (ip, blocked_at, reason) VALUES (?, ?, ?)`,
 		ip, now, reason,
-	)
-	if err != nil {
+	); err != nil {
 		return fmt.Errorf("block ip %s: %w", ip, err)
 	}
-	_, err = d.Exec(
+	if _, err := tx.Exec(
 		`UPDATE ip_accounts SET status = 'blocked' WHERE ip = ?`, ip,
-	)
-	if err != nil {
+	); err != nil {
 		return fmt.Errorf("block ip update status %s: %w", ip, err)
 	}
-	return nil
+	return tx.Commit()
 }
 
 // UnblockIP removes the blocked_ips row and resets ip_accounts.status to "unknown"
-// (only if it was "blocked").
+// (only if it was "blocked"), both inside a single transaction.
 func (d *DB) UnblockIP(ip string) error {
-	_, err := d.Exec(`DELETE FROM blocked_ips WHERE ip = ?`, ip)
+	tx, err := d.Begin()
 	if err != nil {
+		return fmt.Errorf("unblock ip %s: begin tx: %w", ip, err)
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.Exec(`DELETE FROM blocked_ips WHERE ip = ?`, ip); err != nil {
 		return fmt.Errorf("unblock ip %s: %w", ip, err)
 	}
-	_, err = d.Exec(
+	if _, err := tx.Exec(
 		`UPDATE ip_accounts SET status = 'unknown' WHERE ip = ? AND status = 'blocked'`, ip,
-	)
-	if err != nil {
+	); err != nil {
 		return fmt.Errorf("unblock ip update status %s: %w", ip, err)
 	}
-	return nil
+	return tx.Commit()
 }
 
 // IsBlocked returns true if ip has an entry in the blocked_ips table.
@@ -618,35 +657,26 @@ func (d *DB) PurgeIntelCache(ip string) (int64, error) {
 // Keys: total_ips, total_requests, total_ratelimit_events, total_archives,
 // flagged_ips.
 func (d *DB) Stats() (map[string]int64, error) {
-	m := map[string]int64{
-		"total_ips":              0,
-		"total_requests":         0,
-		"total_ratelimit_events": 0,
-		"total_archives":         0,
-		"flagged_ips":            0,
-		"blocked_ips":            0,
+	const q = `SELECT
+		(SELECT COUNT(*) FROM ip_accounts),
+		(SELECT COUNT(*) FROM request_events),
+		(SELECT COUNT(*) FROM ratelimit_events),
+		(SELECT COUNT(*) FROM ingested_archives),
+		(SELECT COUNT(*) FROM ip_accounts WHERE threat_score > 0),
+		(SELECT COUNT(*) FROM ip_accounts WHERE status = 'blocked')`
+	var totalIPs, totalRequests, totalRatelimit, totalArchives, flaggedIPs, blockedIPs int64
+	err := d.QueryRow(q).Scan(&totalIPs, &totalRequests, &totalRatelimit, &totalArchives, &flaggedIPs, &blockedIPs)
+	if err != nil {
+		return nil, fmt.Errorf("stats: %w", err)
 	}
-
-	queries := []struct {
-		key string
-		sql string
-	}{
-		{"total_ips", `SELECT COUNT(*) FROM ip_accounts`},
-		{"total_requests", `SELECT COUNT(*) FROM request_events`},
-		{"total_ratelimit_events", `SELECT COUNT(*) FROM ratelimit_events`},
-		{"total_archives", `SELECT COUNT(*) FROM ingested_archives`},
-		{"flagged_ips", `SELECT COUNT(*) FROM ip_accounts WHERE threat_score > 0`},
-		{"blocked_ips", `SELECT COUNT(*) FROM ip_accounts WHERE status = 'blocked'`},
-	}
-
-	for _, q := range queries {
-		var n int64
-		if err := d.QueryRow(q.sql).Scan(&n); err != nil {
-			return nil, fmt.Errorf("stats %s: %w", q.key, err)
-		}
-		m[q.key] = n
-	}
-	return m, nil
+	return map[string]int64{
+		"total_ips":              totalIPs,
+		"total_requests":         totalRequests,
+		"total_ratelimit_events": totalRatelimit,
+		"total_archives":         totalArchives,
+		"flagged_ips":            flaggedIPs,
+		"blocked_ips":            blockedIPs,
+	}, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -912,15 +942,16 @@ func (d *DB) RequestsOverTimeMulti(days int) (*ChartSeries, error) {
 	const q = `
 WITH daily AS (
 SELECT date(ts) AS day, COUNT(*) AS n
-FROM request_events GROUP BY day
+FROM request_events
+WHERE ts >= date('now', ?)
+GROUP BY day
 ),
 cumul AS (
 SELECT day, n,
 SUM(n) OVER (ORDER BY day ROWS UNBOUNDED PRECEDING) AS total
 FROM daily
 )
-SELECT day, n, total FROM cumul
-WHERE day >= date('now', ?) ORDER BY day`
+SELECT day, n, total FROM cumul ORDER BY day`
 	rows, err := d.Query(q, fmt.Sprintf("-%d days", days))
 	if err != nil {
 		return nil, fmt.Errorf("requests over time multi: %w", err)

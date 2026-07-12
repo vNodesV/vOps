@@ -4,6 +4,7 @@
 package multiprox
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -22,6 +23,10 @@ import (
 // (169.254.x.x — AWS/GCP/Azure instance-metadata endpoints).
 // Private network ranges (10.x, 172.16-31.x, 192.168.x) are allowed because
 // vProx instances legitimately run on vRack / LAN addresses.
+//
+// Hostnames are resolved at validation time so that DNS-based SSRF attacks
+// (e.g. a hostname that resolves to 127.0.0.1) are caught before the request
+// is forwarded.
 func isDangerousHost(rawURL string) bool {
 	u, err := url.Parse(rawURL)
 	if err != nil {
@@ -30,8 +35,25 @@ func isDangerousHost(rawURL string) bool {
 	hostname := u.Hostname()
 	ip := net.ParseIP(hostname)
 	if ip == nil {
-		return false // hostname — DNS resolution happens at request time; not blocked here
+		// Hostname — resolve it now so DNS rebinding and hostname-based SSRF
+		// are caught at validation time rather than request time.
+		addrs, lookupErr := net.DefaultResolver.LookupHost(context.Background(), hostname)
+		if lookupErr != nil {
+			return true // unresolvable is dangerous
+		}
+		for _, addr := range addrs {
+			resolved := net.ParseIP(addr)
+			if resolved != nil && isDangerousIP(resolved) {
+				return true
+			}
+		}
+		return false
 	}
+	return isDangerousIP(ip)
+}
+
+// isDangerousIP checks whether a parsed IP is loopback, unspecified, or link-local.
+func isDangerousIP(ip net.IP) bool {
 	if ip.IsLoopback() || ip.IsUnspecified() {
 		return true
 	}

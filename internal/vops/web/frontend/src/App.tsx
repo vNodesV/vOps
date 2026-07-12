@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import {
   BrowserRouter,
   Routes,
@@ -10,16 +10,20 @@ import {
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { TaskProvider } from './contexts/TaskContext';
 
-import CosmosNodes from './pages/CosmosNodes';
+// Critical-path pages — loaded eagerly (first-visit above the fold)
 import Dashboard from './pages/Dashboard';
-import AccountsPage from './pages/Accounts';
-import AccountDetail from './pages/AccountDetail';
 import LoginPage from './pages/Login';
-import SettingsPage from './pages/settings';
-import OperationsPage from './pages/Operations';
-import MultiProxPage from './pages/MultiProx';
-import AuditPage from './pages/Audit';
-import ProxyPage from './pages/proxy';
+
+// Non-critical pages — lazy-loaded on route access
+const CosmosNodes = lazy(() => import('./pages/CosmosNodes'));
+const AccountsPage = lazy(() => import('./pages/Accounts'));
+const AccountDetail = lazy(() => import('./pages/AccountDetail'));
+const SettingsPage = lazy(() => import('./pages/settings'));
+const OperationsPage = lazy(() => import('./pages/Operations'));
+const MultiProxPage = lazy(() => import('./pages/MultiProx'));
+const AuditPage = lazy(() => import('./pages/Audit'));
+const ProxyPage = lazy(() => import('./pages/proxy'));
+
 import DebugPanel from './components/DebugPanel';
 import SettingsDrawer, { GearButton } from './components/SettingsDrawer';
 import { VOpsPanel, BackupsPanel, PreferencesPanel } from './pages/settings/SystemPanel';
@@ -323,21 +327,23 @@ export default function App() {
       <QueryClientProvider client={queryClient}>
         <BrowserRouter basename={BASE || ''}>
           <Shell>
-            <Routes>
-              <Route path="/login" element={<LoginPage />} />
-              <Route path="/" element={<Dashboard />} />
-              <Route path="/accounts" element={<AccountsPage />} />
-              <Route path="/accounts/:ip" element={<AccountDetail />} />
-              <Route path="/vms" element={<Navigate to="/ops" replace />} />
-              <Route path="/ops" element={<OperationsPage />} />
-              <Route path="/proxy" element={<ProxyPage />} />
-              <Route path="/services" element={<Navigate to="/settings" replace />} />
-              <Route path="/chains" element={<CosmosNodes />} />
-              <Route path="/multiprox" element={<MultiProxPage />} />
-              <Route path="/audit" element={<AuditPage />} />
-              <Route path="/settings" element={<SettingsPage />} />
-              <Route path="*" element={<Navigate to="/" replace />} />
-            </Routes>
+            <Suspense fallback={<Spinner label="Loading…" />}>
+              <Routes>
+                <Route path="/login" element={<LoginPage />} />
+                <Route path="/" element={<Dashboard />} />
+                <Route path="/accounts" element={<AccountsPage />} />
+                <Route path="/accounts/:ip" element={<AccountDetail />} />
+                <Route path="/vms" element={<Navigate to="/ops" replace />} />
+                <Route path="/ops" element={<OperationsPage />} />
+                <Route path="/proxy" element={<ProxyPage />} />
+                <Route path="/services" element={<Navigate to="/settings" replace />} />
+                <Route path="/chains" element={<CosmosNodes />} />
+                <Route path="/multiprox" element={<MultiProxPage />} />
+                <Route path="/audit" element={<AuditPage />} />
+                <Route path="/settings" element={<SettingsPage />} />
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Routes>
+            </Suspense>
           </Shell>
         </BrowserRouter>
       </QueryClientProvider>

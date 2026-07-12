@@ -118,21 +118,21 @@ func (s *Server) handleAPIGetSSHPubKey(w http.ResponseWriter, _ *http.Request) {
 func (s *Server) handleAPIGenSSHKey(w http.ResponseWriter, _ *http.Request) {
 	privPath, pubPath, err := sshKeyPaths()
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "cannot create secret dir: " + err.Error()})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "cannot create secret directory"})
 		return
 	}
 
 	// Generate ed25519 key pair.
 	pubKey, privKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "key generation failed: " + err.Error()})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "key generation failed"})
 		return
 	}
 
 	// Marshal private key to OpenSSH PEM format.
 	privPEM, err := ssh.MarshalPrivateKey(privKey, "vops_ssh_key")
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "marshal private key: " + err.Error()})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "marshal private key failed"})
 		return
 	}
 	privBytes := pem.EncodeToMemory(privPEM)
@@ -140,19 +140,19 @@ func (s *Server) handleAPIGenSSHKey(w http.ResponseWriter, _ *http.Request) {
 	// Marshal public key to OpenSSH authorized_keys format.
 	sshPub, err := ssh.NewPublicKey(pubKey)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "marshal public key: " + err.Error()})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "marshal public key failed"})
 		return
 	}
 	pubBytes := ssh.MarshalAuthorizedKey(sshPub)
 
 	// Write private key (0600).
 	if err := os.WriteFile(privPath, privBytes, 0600); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "write private key: " + err.Error()})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "write private key failed"})
 		return
 	}
 	// Write public key (0644).
 	if err := os.WriteFile(pubPath, pubBytes, 0644); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "write public key: " + err.Error()})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "write public key failed"})
 		return
 	}
 
@@ -535,14 +535,10 @@ func (s *Server) readChainEntries() []chainEntry {
 }
 
 func (s *Server) handleAPISettingsCurrent(w http.ResponseWriter, _ *http.Request) {
-	cfg, err := vopscfg.Load(s.vopsConfigPath())
-	if err != nil && !os.IsNotExist(err) {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not read vops.toml"})
-		return
-	}
-	if os.IsNotExist(err) {
-		cfg = vopscfg.DefaultConfig(s.home)
-	}
+	// Use the in-memory config from server startup — avoids re-parsing TOML
+	// from disk on every settings page load. Save handlers update s.cfg after
+	// writing to disk.
+	cfg := s.cfg
 
 	// Marshal redacted config as TOML string for the vops panel.
 	redacted := redactVopsConfig(cfg)

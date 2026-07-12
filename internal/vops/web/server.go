@@ -538,6 +538,10 @@ func (s *Server) SetProxyController(c *vprox.Controller) {
 // Start begins listening on the configured port. It blocks until the
 // server is shut down or encounters a fatal error.
 func (s *Server) Start() error {
+	if !s.authEnabled() {
+		logging.Print("WRN", "web", "⚠ AUTH DISABLED — no AllowedGroups or PasswordHash configured. "+
+			"Dashboard login is bypassed. Set AllowedGroups or PasswordHash in vops.toml to enable authentication.")
+	}
 	s.unitsPoller.Start()
 	if s.vmCache != nil {
 		s.vmCache.Start(func() *fleetconfig.Config {

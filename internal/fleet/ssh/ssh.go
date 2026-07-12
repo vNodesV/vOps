@@ -14,6 +14,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -21,6 +22,52 @@ import (
 
 	"github.com/vNodesV/vOps/internal/logging"
 )
+
+// signerCache caches parsed ssh.Signers keyed by absolute key path, avoiding
+// repeated disk reads and key parsing when the same key is used across many
+// concurrent SSH connections (e.g. fleet poll cycles).
+var (
+	signerCacheMu sync.RWMutex
+	signerCache   = map[string]*cachedSigner{}
+)
+
+type cachedSigner struct {
+	signer ssh.Signer
+	mtime  time.Time
+}
+
+// getSigner reads and parses an SSH private key, caching the result by path.
+// The cache is invalidated when the file's mtime changes.
+func getSigner(keyPath string) (ssh.Signer, error) {
+	expanded := expandPath(keyPath)
+
+	info, err := os.Stat(expanded)
+	if err != nil {
+		return nil, fmt.Errorf("fleet/ssh: stat key %s: %w", expanded, err)
+	}
+	mtime := info.ModTime()
+
+	signerCacheMu.RLock()
+	cs, ok := signerCache[expanded]
+	signerCacheMu.RUnlock()
+	if ok && cs.mtime.Equal(mtime) {
+		return cs.signer, nil
+	}
+
+	keyBytes, err := os.ReadFile(expanded)
+	if err != nil {
+		return nil, fmt.Errorf("fleet/ssh: read key %s: %w", expanded, err)
+	}
+	signer, err := ssh.ParsePrivateKey(keyBytes)
+	if err != nil {
+		return nil, fmt.Errorf("fleet/ssh: parse key: %w", err)
+	}
+
+	signerCacheMu.Lock()
+	signerCache[expanded] = &cachedSigner{signer: signer, mtime: mtime}
+	signerCacheMu.Unlock()
+	return signer, nil
+}
 
 // Client wraps an active SSH connection.
 // When the connection was established via a ProxyJump, parent holds the jump
@@ -52,16 +99,9 @@ func fileExists(path string) bool {
 // against that file; otherwise the connection proceeds without verification
 // and a warning is logged.
 func Dial(host string, port int, user, keyPath, knownHostsPath string) (*Client, error) {
-	keyPath = expandPath(keyPath)
-
-	keyBytes, err := os.ReadFile(keyPath)
+	signer, err := getSigner(keyPath)
 	if err != nil {
-		return nil, fmt.Errorf("fleet/ssh: read key %s: %w", keyPath, err)
-	}
-
-	signer, err := ssh.ParsePrivateKey(keyBytes)
-	if err != nil {
-		return nil, fmt.Errorf("fleet/ssh: parse key: %w", err)
+		return nil, err
 	}
 
 	var hostKeyCallback ssh.HostKeyCallback
@@ -275,14 +315,9 @@ func (c *Client) Close() error {
 // net.Conn (e.g. a tunnel through a jump host).  targetAddr is used only for
 // host-key verification and logging; it must be in "host:port" form.
 func newClientOverConn(conn net.Conn, targetAddr, user, keyPath, knownHostsPath string) (*Client, error) {
-	keyPath = expandPath(keyPath)
-	keyBytes, err := os.ReadFile(keyPath)
+	signer, err := getSigner(keyPath)
 	if err != nil {
-		return nil, fmt.Errorf("fleet/ssh: read key %s: %w", keyPath, err)
-	}
-	signer, err := ssh.ParsePrivateKey(keyBytes)
-	if err != nil {
-		return nil, fmt.Errorf("fleet/ssh: parse key: %w", err)
+		return nil, err
 	}
 
 	var hostKeyCallback ssh.HostKeyCallback
