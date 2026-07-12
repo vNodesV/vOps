@@ -117,6 +117,17 @@ type SPConfig struct {
 // RelayerConfig holds relayer configuration (reserved for future use).
 type RelayerConfig struct{}
 
+// P2PConfig holds the raw TCP proxy configuration for validator P2P seeding.
+// When enabled, vProx listens on listen_port and forwards TCP connections to
+// target_ip:target_port, enabling external peers to reach the validator's P2P
+// endpoint without exposing the validator directly.
+type P2PConfig struct {
+	Enabled    bool   `toml:"enabled"`     // when true, start a TCP listener for this chain
+	ListenPort int    `toml:"listen_port"` // external port on vProx host (default 26656)
+	TargetIP   string `toml:"target_ip"`   // internal IP of target node; empty = chain.IP
+	TargetPort int    `toml:"target_port"` // internal P2P port (default 26656)
+}
+
 // ChainPingConfig holds the per-chain datacenter probe settings.
 // Mirrors ManagementPing; used when the chain has no [management] block.
 type ChainPingConfig struct {
@@ -212,6 +223,10 @@ type ChainConfig struct {
 
 	// v1.3.0: embedded server management (replaces [[vm]] in vms.toml)
 	Management Management `toml:"management"`
+
+	// P2P TCP proxy config — raw TCP forwarding for validator P2P seeding.
+	// When [p2p] enabled = true, vProx listens on listen_port and forwards to target_ip:target_port.
+	P2P P2PConfig `toml:"p2p"`
 
 	// Chain services — new schema with mainnet/testnet validator + SP + relayer entries.
 	// When non-empty, these drive the per-chain dashboard tree rows.
@@ -348,6 +363,28 @@ func ValidateConfig(c *ChainConfig) error {
 	}
 	if c.WS.MaxLifetimeSec < 0 {
 		c.WS.MaxLifetimeSec = 0
+	}
+
+	// P2P defaults and validation
+	if c.P2P.Enabled {
+		if c.P2P.ListenPort <= 0 {
+			c.P2P.ListenPort = 26656
+		}
+		if c.P2P.TargetIP == "" {
+			c.P2P.TargetIP = c.IP
+		}
+		if c.P2P.TargetPort <= 0 {
+			c.P2P.TargetPort = 26656
+		}
+		if err := ValidatePortsLabel("p2p.listen_port", c.P2P.ListenPort); err != nil {
+			return err
+		}
+		if err := ValidatePortsLabel("p2p.target_port", c.P2P.TargetPort); err != nil {
+			return err
+		}
+		if net.ParseIP(c.P2P.TargetIP) == nil {
+			return fmt.Errorf("invalid p2p.target_ip: %q", c.P2P.TargetIP)
+		}
 	}
 
 	return nil

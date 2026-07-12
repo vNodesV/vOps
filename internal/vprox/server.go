@@ -132,6 +132,10 @@ type Server struct {
 	httpSrv   *http.Server
 	startTime time.Time
 
+	// P2P TCP proxy state.
+	p2pListeners []net.Listener
+	p2pClose     func()
+
 	// Cleanup hooks set during Start.
 	stopCounterTicker func()
 	stopBackup        func()
@@ -300,8 +304,8 @@ func (s *Server) Start(ctx context.Context) error {
 		log.Printf("Logs directory:    %s", s.logsDir)
 		log.Println("")
 		log.Printf("Loaded chains: %d", len(s.chains))
-		for host, ch := range s.chains {
-			log.Printf("  • %s (%s) @ %s", host, ch.ChainName, ch.IP)
+		for _, ch := range s.chains {
+			log.Printf("  • %s (%s) @ %s", ch.Host, ch.ChainName, ch.IP)
 		}
 		log.Println("")
 		log.Printf("Default ports: RPC=%d, REST=%d, gRPC=%d, gRPC-Web=%d, API=%d",
@@ -478,6 +482,14 @@ func (s *Server) Start(ctx context.Context) error {
 	fmt.Printf("Loaded... now starting.\n")
 	applog.Print("INFO", "server", "started", applog.F("addr", addr))
 
+	// Start P2P TCP proxies for chains with [p2p] enabled.
+	p2pErr := s.startP2PProxies()
+	if p2pErr != nil {
+		// Log the error but don't block HTTP server — P2P is an optional
+		// feature and a misconfigured section shouldn't take down the proxy.
+		applog.Print("WARN", "p2p", "startup_error", applog.F("error", p2pErr.Error()))
+	}
+
 	errCh := make(chan error, 1)
 	go func() {
 		errCh <- s.httpSrv.ListenAndServe()
@@ -524,8 +536,110 @@ func (s *Server) cleanup() {
 	if s.lim != nil {
 		_ = s.lim.Close()
 	}
+	// Close all P2P TCP listeners.
+	for _, l := range s.p2pListeners {
+		_ = l.Close()
+	}
+	s.p2pListeners = nil
 	geo.Close()
 	s.closeChainLoggers()
+}
+
+// startP2PProxies starts raw TCP listeners for all chains with [p2p] enabled.
+// Each listener runs in its own goroutine. Port collision between chains is
+// detected and reported as an error.
+func (s *Server) startP2PProxies() error {
+	var listeners []net.Listener
+	usedPorts := make(map[int]string)
+
+	for _, ch := range s.chains {
+		if !ch.P2P.Enabled {
+			continue
+		}
+		listenPort := ch.P2P.ListenPort
+		if listenPort <= 0 {
+			listenPort = 26656
+		}
+		targetIP := ch.P2P.TargetIP
+		if targetIP == "" {
+			targetIP = ch.IP
+		}
+		targetPort := ch.P2P.TargetPort
+		if targetPort <= 0 {
+			targetPort = 26656
+		}
+
+		// Check port collision
+		if other, ok := usedPorts[listenPort]; ok {
+			return fmt.Errorf("p2p: chain %q listen_port %d conflicts with chain %q", ch.ChainName, listenPort, other)
+		}
+		usedPorts[listenPort] = ch.ChainName
+
+		addr := fmt.Sprintf(":%d", listenPort)
+		l, err := net.Listen("tcp", addr)
+		if err != nil {
+			return fmt.Errorf("p2p: chain %q listen %s: %w", ch.ChainName, addr, err)
+		}
+		listeners = append(listeners, l)
+
+		target := fmt.Sprintf("%s:%d", targetIP, targetPort)
+		chainName := ch.ChainName
+		go s.p2pAcceptLoop(l, chainName, target, listenPort)
+		applog.Print("INFO", "p2p", "listener_started", applog.F("chain", chainName),
+			applog.F("addr", addr), applog.F("target", target))
+	}
+
+	s.p2pListeners = listeners
+	return nil
+}
+
+// p2pAcceptLoop accepts incoming TCP connections and bridges them to the target.
+func (s *Server) p2pAcceptLoop(l net.Listener, chainName, target string, port int) {
+	defer l.Close()
+	for {
+		conn, err := l.Accept()
+		if err != nil {
+			// If the listener was closed (cleanup), exit silently.
+			if errors.Is(err, net.ErrClosed) {
+				return
+			}
+			applog.Print("ERROR", "p2p", "accept_error", applog.F("chain", chainName),
+				applog.F("error", err.Error()))
+			return
+		}
+		go s.p2pBridge(conn, chainName, target, port)
+	}
+}
+
+// p2pBridge copies data bidirectionally between the inbound connection and the
+// target endpoint. It closes both sides when either direction completes.
+func (s *Server) p2pBridge(inbound net.Conn, chainName, target string, port int) {
+	defer inbound.Close()
+
+	outbound, err := net.DialTimeout("tcp", target, 10*time.Second)
+	if err != nil {
+		applog.Print("WARN", "p2p", "dial_error", applog.F("chain", chainName),
+			applog.F("target", target), applog.F("error", err.Error()))
+		return
+	}
+	defer outbound.Close()
+
+	// Bidirectional copy — close both when either finishes.
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		_, _ = io.Copy(outbound, inbound)
+		outbound.Close()
+		inbound.Close()
+	}()
+	go func() {
+		defer wg.Done()
+		_, _ = io.Copy(inbound, outbound)
+		inbound.Close()
+		outbound.Close()
+	}()
+	wg.Wait()
 }
 
 // --------------------- LIMITER SETUP ---------------------

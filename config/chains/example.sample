@@ -14,3 +14,22 @@ recommended_version = ""                     # auto-filled from cosmos.directory
 # If empty, cosmos.directory explorers are used when chain_id is set.
 explorers = []
 # explorers = ["https://explorer.example.com"]
+
+# ── P2P TCP Proxy (optional) ───────────────────────────────────────────────────
+# When enabled, vProx listens on listen_port and forwards raw TCP to
+# target_ip:target_port. This enables external peers to reach the validator's
+# P2P endpoint without exposing the validator directly.
+#
+# The public DNS record (e.g. seeds-<chain>.vnodesv.net) should point to the
+# vProx host IP (grey cloud / DNS-only — Cloudflare Free plan does not proxy TCP).
+#
+# Defaults when omitted:
+#   listen_port = 26656
+#   target_ip   = <chain.ip> (the chain's main IP above)
+#   target_port = 26656
+#
+# [p2p]
+# enabled     = true
+# listen_port = 26656
+# target_ip   = "10.1.1.10"
+# target_port = 26656
