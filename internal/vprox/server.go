@@ -717,6 +717,9 @@ func (s *Server) buildLimiterOpts(proxyCfg proxySettings) (rps float64, burst in
 	if len(proxyCfg.RateLimit.BypassIPs) > 0 {
 		opts = append(opts, limit.WithBypassIPs(proxyCfg.RateLimit.BypassIPs))
 	}
+	if len(proxyCfg.RateLimit.RefererBypassPrefixes) > 0 {
+		opts = append(opts, limit.WithRefererBypassPrefixes(proxyCfg.RateLimit.RefererBypassPrefixes))
+	}
 	if autoEnabled {
 		opts = append(opts, limit.WithAutoQuarantine(limit.AutoRule{
 			Threshold: autoThreshold,
@@ -733,9 +736,10 @@ func (s *Server) buildLimiterOpts(proxyCfg proxySettings) (rps float64, burst in
 // proxySettings holds values loaded from config/vprox/settings.toml.
 type proxySettings struct {
 	RateLimit struct {
-		RPS       float64  `toml:"rps"`
-		Burst     int      `toml:"burst"`
-		BypassIPs []string `toml:"bypass_ips"` // skip rate limiting entirely for these IPs
+		RPS                   float64  `toml:"rps"`
+		Burst                 int      `toml:"burst"`
+		BypassIPs             []string `toml:"bypass_ips"`              // skip rate limiting entirely for these IPs
+		RefererBypassPrefixes []string `toml:"referer_bypass_prefixes"` // skip rate limiting when Referer matches
 	} `toml:"rate_limit"`
 	AutoQuarantine struct {
 		Enabled      *bool   `toml:"enabled"`

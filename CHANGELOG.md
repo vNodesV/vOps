@@ -7,13 +7,11 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ---
 
-## [v1.7.2] — 2026-07-17 (branch: `v1.7.1`)
+## [v1.7.2] — 2026-07-17 (branch: `vOps_v1.7.2`)
 
 ### Added
-- **vProx access log**: `referer` field added to log line — logs the `Referer` request header for every proxied request, enabling source identification (e.g., ping.pub vs direct browsing) — `TODO`
-
-### Fixed
-- N/A (minor diagnostic enhancement)
+- **vProx rate limiter**: `referer_bypass_prefixes` config option — requests whose `Referer` header matches a configured prefix (e.g., `https://ping.pub/`) skip rate limiting entirely, preventing auto-quarantine for trusted frontends (A22)
+- **vProx access log**: `referer` field added to log line — logs the `Referer` header for every proxied request, enabling source identification
 
 ---
 

@@ -70,8 +70,9 @@ type IPLimiter struct {
 	ipHeader       string       // explicit header (e.g., X-Real-IP)
 
 	// behavior
-	enforceDefaults bool            // if true, defaults also 429 via Allow(); else Wait()
-	bypassIPs       map[string]bool // IPs that skip rate limiting entirely
+	enforceDefaults       bool            // if true, defaults also 429 via Allow(); else Wait()
+	bypassIPs             map[string]bool // IPs that skip rate limiting entirely
+	refererBypassPrefixes []string        // skip rate limiting when Referer matches any prefix
 
 	// JSONL filter
 	logImportantOnly bool
@@ -171,6 +172,19 @@ func WithBypassIPs(ips []string) Option {
 		for _, ip := range ips {
 			if net.ParseIP(strings.TrimSpace(ip)) != nil {
 				l.bypassIPs[strings.TrimSpace(ip)] = true
+			}
+		}
+	}
+}
+
+// WithRefererBypassPrefixes registers URL prefixes that skip rate limiting when
+// the request's Referer header matches any prefix (e.g., "https://ping.pub/").
+func WithRefererBypassPrefixes(prefixes []string) Option {
+	return func(l *IPLimiter) {
+		for _, p := range prefixes {
+			p = strings.TrimSpace(p)
+			if p != "" {
+				l.refererBypassPrefixes = append(l.refererBypassPrefixes, p)
 			}
 		}
 	}
@@ -286,6 +300,18 @@ func (l *IPLimiter) Middleware(next http.Handler) http.Handler {
 			r = r.WithContext(context.WithValue(r.Context(), ctxStatusKey, "bypass"))
 			next.ServeHTTP(w, r)
 			return
+		}
+
+		// Referer bypass: skip rate limiting when Referer matches a trusted prefix.
+		if len(l.refererBypassPrefixes) > 0 {
+			referer := r.Header.Get("Referer")
+			for _, prefix := range l.refererBypassPrefixes {
+				if strings.HasPrefix(referer, prefix) {
+					r = r.WithContext(context.WithValue(r.Context(), ctxStatusKey, "bypass"))
+					next.ServeHTTP(w, r)
+					return
+				}
+			}
 		}
 
 		// expire any auto override
