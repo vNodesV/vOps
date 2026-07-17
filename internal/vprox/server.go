@@ -1123,6 +1123,7 @@ func (s *Server) logRequestSummary(r *http.Request, proxied bool, route string, 
 	case "ws-upgrade-fail", "ws-backend-fail":
 		status = "FAILED"
 	}
+	referer := r.Header.Get("Referer")
 	line := applog.LineLifecycle("NEW", "vProx",
 		applog.F("ID", logID),
 		applog.F("status", status),
@@ -1135,6 +1136,7 @@ func (s *Server) logRequestSummary(r *http.Request, proxied bool, route string, 
 		applog.F("endpoint", dst),
 		applog.F("latency", fmt.Sprintf("%dms", durMS)),
 		applog.F("userAgent", ua),
+		applog.F("referer", referer),
 		applog.F("country", country),
 	)
 	log.Println(line)

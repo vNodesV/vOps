@@ -7,6 +7,34 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [v1.7.2] — 2026-07-17 (branch: `v1.7.1`)
+
+### Added
+- **vProx access log**: `referer` field added to log line — logs the `Referer` request header for every proxied request, enabling source identification (e.g., ping.pub vs direct browsing) — `TODO`
+
+### Fixed
+- N/A (minor diagnostic enhancement)
+
+---
+
+## [v1.6.0] — 2026-07-12 (branch: `v1.7.1`)
+
+### Added
+- **vProx P2P TCP proxy**: P2P seeding proxy for validator infrastructure (A05) — `15391b1`
+- **Multi-vProx log streaming**: formatted live log display with word-wrap and two-line log format — `e5762a1`, `a072978`, `d6877a1`
+- **Log formatter**: 8-space indent on continuation lines, lifecycle token preservation — `b16a1d4`
+
+### Changed
+- **Makefile**: build targets use symlink instead of copy to `/usr/local/bin` — `f5514b3`
+
+### Performance
+- **A04 code review optimizations**: SSRF guard fix, WebSocket size limits, SQLite connection tuning (MaxOpenConns 1→10, MaxIdleConns 5), signer cache, code splitting — `7469333`
+
+### Security
+- **Security review findings 1-5**: SSRF validation in fleet SSH, error leak sanitization in HTTP responses, pprof binds to localhost only, CSRF exact-match validation, backup path traversal prevention — `6f1ec8a`
+
+---
+
 ## [v1.5.6] — 2026-06-19
 
 ### Security
