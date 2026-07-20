@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -30,9 +31,10 @@ import (
 // Build-time variables injected via -ldflags "-X main.version=... -X main.commit=... -X main.buildDate=...".
 // Defaults are used for local `go run` / unversioned builds.
 var (
-	version   = "dev"
-	commit    = "unknown"
-	buildDate = "unknown"
+	version      = "dev"
+	vproxVersion = "dev" // vProx version embedded at build time (via -X main.vproxVersion=$(VPROX_VERSION))
+	commit       = "unknown"
+	buildDate    = "unknown"
 )
 
 // ---------------------------------------------------------------------------
@@ -52,6 +54,7 @@ Commands:
   restart  Restart vOps service (sudo service vOps restart)
   ingest   Run one-shot archive ingest and exit
   status   Show database stats and exit
+  version  Print version information (--long for full details)
   vprox    Manage the embedded vProx proxy server
 
 vprox subcommands:
@@ -61,6 +64,7 @@ vprox subcommands:
   vprox restart            Restart the vProx daemon
   vprox status             Show service state and basic stats
   vprox view               Tail vProx service logs (journalctl -f)
+  vprox version            Print vProx version
 
 One-shot flags:
   -A, --list-archives          List ingested archives with event counts
@@ -84,7 +88,6 @@ Global flags:
   -p, --port PORT              Override listen port (default: 8889)
   -q, --quiet                  Suppress stdout output
   -v, --verbose                Verbose log output
-      --version                Print version and exit
   -h, --help                   Show this help
 
 Examples:
@@ -93,11 +96,14 @@ Examples:
   vops start --port 9000 --no-watch --no-enrich
   vops ingest --home /opt/vops
   vops status
+  vops version
+  vops version --long
   vops vprox start
   vops vprox start -d
   vops vprox stop
   vops vprox status
   vops vprox view
+  vops vprox version
   vops -A
   vops --list-threats
   vops -e 1.2.3.4
@@ -117,6 +123,7 @@ Subcommands:
   restart            Restart the vProx systemd service
   status             Show service state, uptime, and config paths
   view               Follow vProx service logs (journalctl -u vProx -f)
+  version            Print vProx version
 
 Global flags apply: --home, --verbose, --quiet
 `)
@@ -159,6 +166,9 @@ type flags struct {
 	vproxRestart bool
 	vproxStatus  bool
 	vproxView    bool
+
+	// version
+	long bool
 }
 
 func parseFlags(args []string) (flags, []string, error) {
@@ -177,7 +187,7 @@ func parseFlags(args []string) (flags, []string, error) {
 	fs.boolVar(&f.quiet, "q", false, "")
 	fs.boolVar(&f.verbose, "verbose", false, "")
 	fs.boolVar(&f.verbose, "v", false, "")
-	fs.boolVar(&f.version, "version", false, "")
+	// --version removed: use `vops version` subcommand instead
 	fs.boolVar(&f.help, "help", false, "")
 	fs.boolVar(&f.help, "h", false, "")
 
@@ -217,6 +227,10 @@ func parseFlags(args []string) (flags, []string, error) {
 	fs.boolVar(&f.vproxStatus, "vprox-status", false, "")
 	fs.boolVar(&f.vproxView, "vprox-view", false, "")
 
+	// version subcommand
+	fs.boolVar(&f.long, "long", false, "")
+	fs.boolVar(&f.long, "l", false, "")
+
 	if err := fs.parse(args); err != nil {
 		return f, nil, err
 	}
@@ -243,11 +257,6 @@ func run() int {
 		printHelp()
 		return 0
 	}
-	if f.version {
-		fmt.Printf("vOps %s (%s, built %s)\n", version, commit, buildDate)
-		return 0
-	}
-
 	// -- One-shot flags (checked before command dispatch) --------------------
 	switch {
 	case f.listArchives:
@@ -288,6 +297,8 @@ func run() int {
 		return cmdIngest(f)
 	case "status":
 		return cmdStatus(f)
+	case "version":
+		return cmdVersion(f, rest[1:])
 	case "vprox":
 		return cmdVprox(f, rest[1:])
 	default:
@@ -903,6 +914,35 @@ func cmdDryRun(f flags) int {
 }
 
 // ---------------------------------------------------------------------------
+// vops version — version reporting
+// ---------------------------------------------------------------------------
+
+// cmdVersion handles `vops version [--long]`.
+//
+//	version           Prints vOps version only.
+//	version --long    Prints vOps + vProx versions, commit details, and Go runtime info.
+func cmdVersion(f flags, _ []string) int {
+	if f.long {
+		fmt.Printf("vOps  %s (%s, built %s)\n", version, commit, buildDate)
+		fmt.Printf("vProx %s (%s, built %s)\n", vproxVersion, commit, buildDate)
+		fmt.Printf("go    %s\n", goVersion())
+		return 0
+	}
+
+	fmt.Printf("vOps %s (%s, built %s)\n", version, commit, buildDate)
+	return 0
+}
+
+// goVersion returns the Go runtime version string (e.g., "go1.25.7").
+func goVersion() string {
+	v := strings.TrimPrefix(runtime.Version(), "go")
+	if v == "" {
+		return runtime.Version()
+	}
+	return "go" + v
+}
+
+// ---------------------------------------------------------------------------
 // vops vprox — proxy server management subcommands
 // ---------------------------------------------------------------------------
 
@@ -958,6 +998,8 @@ func cmdVprox(f flags, args []string) int {
 		return cmdVproxStatus(f)
 	case "view":
 		return cmdVproxView()
+	case "version":
+		return cmdVproxVersion(f)
 	case "help", "--help", "-h":
 		printVproxHelp()
 		return 0
@@ -1010,6 +1052,12 @@ func cmdVproxStart(f flags, daemon bool) int {
 	if !f.quiet {
 		fmt.Fprintln(os.Stdout, "vProx stopped.")
 	}
+	return 0
+}
+
+// cmdVproxVersion prints the vProx version embedded at build time.
+func cmdVproxVersion(f flags) int {
+	fmt.Printf("vProx %s (%s, built %s)\n", vproxVersion, commit, buildDate)
 	return 0
 }
 

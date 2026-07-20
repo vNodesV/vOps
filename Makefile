@@ -19,7 +19,7 @@ SUDOERS_USER ?= $(shell whoami)
 VOPS_VERSION  := $(shell cat cmd/vops/VERSION 2>/dev/null || echo "dev")
 VOPS_COMMIT   := $(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 VOPS_BUILT    := $(shell date -u +%Y-%m-%d)
-VOPS_LDFLAGS  := -X main.version=$(VOPS_VERSION) -X main.commit=$(VOPS_COMMIT) -X main.buildDate=$(VOPS_BUILT)
+VOPS_LDFLAGS  := -X main.version=$(VOPS_VERSION) -X main.vproxVersion=$(VPROX_VERSION) -X main.commit=$(VOPS_COMMIT) -X main.buildDate=$(VOPS_BUILT)
 # Override on the command line: make build-vprox VPROX_VERSION=1.0.1
 VPROX_VERSION := $(shell cat cmd/vprox/VERSION 2>/dev/null || echo "dev")
 VPROX_LDFLAGS := -X main.version=$(VPROX_VERSION) -X main.commit=$(VOPS_COMMIT) -X main.buildDate=$(VOPS_BUILT)
