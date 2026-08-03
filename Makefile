@@ -78,14 +78,17 @@ GOPATH_BIN := $(or $(_RAW_GOBIN),$(if $(filter %/bin,$(GOPATH)),$(GOPATH),$(GOPA
 # Go tree, the module-cache toolchain has a clean stdlib. Prefer it when present,
 # but ONLY if its version matches the active `go` binary — prevents stdlib mismatch
 # when multiple toolchains are cached (e.g. 1.25.7 active, 1.26.2 cached → reject).
-# If no matching toolchain is cached, fall back to the active `go` binary's
-# COMPILED-IN GOROOT (`env -u GOROOT go env GOROOT`) — this ignores a stale
-# `export GOROOT=$HOME/go` in the shell profile, which is the classic server
-# failure mode (mixed old/new stdlib under ~/go → "ctrlEmpty redeclared").
-# Transparent: no persistent state is changed.
-_GO_REAL_GOROOT   := $(shell env -u GOROOT go env GOROOT 2>/dev/null || echo "$(GOROOT)")
+# If the matching toolchain is not cached, download it explicitly (one-time cost,
+# then cached) — this is the reliable path to a clean stdlib when the system
+# GOROOT is a broken manual install (mixed old/new stdlib under ~/go →
+# "ctrlEmpty redeclared"). Last-resort fallback: the active binary's compiled-in
+# GOROOT via `env -u GOROOT go env GOROOT`. Transparent: no persistent state.
 _GO_VERSION       := $(shell go version | awk '{print $$3}')
 _TOOLCHAIN_GOROOT := $(shell find $(GOPATH)/pkg/mod/golang.org -maxdepth 1 -name "toolchain@v0.0.1-$(_GO_VERSION).*" 2>/dev/null | head -1)
+ifeq ($(_TOOLCHAIN_GOROOT),)
+_TOOLCHAIN_GOROOT := $(shell go mod download golang.org/toolchain@v0.0.1-$(_GO_VERSION).linux-amd64 >/dev/null 2>&1; find $(GOPATH)/pkg/mod/golang.org -maxdepth 1 -name "toolchain@v0.0.1-$(_GO_VERSION).*" 2>/dev/null | head -1)
+endif
+_GO_REAL_GOROOT   := $(shell env -u GOROOT go env GOROOT 2>/dev/null || echo "$(GOROOT)")
 EFFECTIVE_GOROOT  := $(if $(_TOOLCHAIN_GOROOT),$(_TOOLCHAIN_GOROOT),$(_GO_REAL_GOROOT))
 
 # Public targets only — internal helpers (_dirs, _geo, _config-*, _env, _frontend, _sudoers,
