@@ -1,0 +1,1 @@
+../../../brain/.github/agents/vops-seal.agent.md

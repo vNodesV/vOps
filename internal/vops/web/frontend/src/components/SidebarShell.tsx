@@ -18,6 +18,7 @@ const NAV_SECTIONS = [
     items: [
       { to: '/ops',       label: 'OpsCenter',  end: false },
       { to: '/chains',    label: 'Services',   end: false },
+      { to: '/valedit',   label: 'vAleditor',  end: false },
       { to: '/multiprox', label: 'Multi-vProx',end: false },
     ],
   },

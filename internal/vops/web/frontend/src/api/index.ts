@@ -335,6 +335,34 @@ export const getUnitStatus = (name: string) =>
     `/api/v1/units/${encodeURIComponent(name)}/status`,
   );
 
+// ── vAleditor ──────────────────────────────────────────────────────────────
+
+export const getValeditList = (live = true) =>
+  apiFetch<{ validators: import('./types').ValeditEntry[] }>(
+    `/api/v1/valedit?live=${live ? '1' : '0'}`,
+  );
+
+export const getValedit = (name: string, restUrl?: string) => {
+  const q = restUrl ? `?rest_url=${encodeURIComponent(restUrl)}` : '';
+  return apiFetch<{
+    validator: import('./types').ValeditEntry;
+    wallet: import('./types').ValeditWalletParams;
+  }>(`/api/v1/valedit/${encodeURIComponent(name)}${q}`);
+};
+
+export const syncValedit = () =>
+  apiPost<{ ok: boolean; synced: number }>('/api/v1/valedit/sync', {});
+
+export const previewValedit = (name: string, body: import('./types').ValeditEditFields) =>
+  apiPost<{ ok: boolean; dry_run: boolean; output: string; error?: string }>(
+    `/api/v1/valedit/${encodeURIComponent(name)}/preview`,
+    body,
+  );
+
+/** Broadcast URL for openSSEStream (POST + confirm:true). */
+export const valeditBroadcastURL = (name: string) =>
+  `${BASE}/api/v1/valedit/${encodeURIComponent(name)}/broadcast`;
+
 // Multi-vProx instance management
 export const getMultiProxInstances = () =>
   apiFetch<{ instances: import('./types').VProxInstance[] }>('/api/v1/multiprox');

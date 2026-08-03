@@ -1,6 +1,6 @@
 // Package runner executes chain bash scripts on remote VMs via SSH.
-// Scripts live at ~/vProx/scripts/chains/{chain}/{component}/{script}.sh
-// on every VM that has cloned the vProx repo.
+// Scripts live at ~/vOps/scripts/chains/{chain}/{component}/{script}.sh
+// on every VM that has cloned the vOps repo.
 package runner
 
 import (

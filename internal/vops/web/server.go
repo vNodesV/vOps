@@ -37,6 +37,7 @@ import (
 	"github.com/vNodesV/vOps/internal/vops/multiprox"
 	"github.com/vNodesV/vOps/internal/vops/services"
 	"github.com/vNodesV/vOps/internal/vops/units"
+	"github.com/vNodesV/vOps/internal/vops/valedit"
 	"github.com/vNodesV/vOps/internal/vops/vm"
 	"github.com/vNodesV/vOps/internal/vprox"
 )
@@ -62,6 +63,7 @@ type Server struct {
 	vmMgr        *vm.Handlers // nil when no hypervisor hosts are configured
 	svcMgr       *services.Handlers
 	unitsMgr     *units.Handlers
+	valeditMgr   *valedit.Handlers
 	multiproxMgr *multiprox.Handlers
 	unitsPoller  *units.Poller
 	vmCache      *fleetstatus.VMCache // nil when fleet module is not configured
@@ -167,6 +169,7 @@ func New(d *db.DB, enricher *intel.Enricher, ingester *ingest.Ingester, cfg conf
 
 	s.svcMgr = services.NewHandlers(d.DB)
 	s.unitsMgr = units.NewHandlers(d.DB)
+	s.valeditMgr = valedit.NewHandlers(d.DB)
 	mpKey := multiprox.LoadOrGenerateKey(s.home + "/config/vops.key")
 	s.multiproxMgr = multiprox.New(d.DB, mpKey)
 
@@ -414,15 +417,17 @@ func New(d *db.DB, enricher *intel.Enricher, ingester *ingest.Ingester, cfg conf
 	// Units registry routes.
 	mux.Handle("GET /api/v1/units",
 		s.requireSession(http.HandlerFunc(s.unitsMgr.HandleList)))
+	// Create wraps units.HandleCreate + auto-mirror validators into services (vAleditor).
 	mux.Handle("POST /api/v1/units",
-		s.requireSession(http.HandlerFunc(s.unitsMgr.HandleCreate)))
+		s.requireSession(http.HandlerFunc(s.handleUnitCreateWithMirror)))
 	mux.Handle("GET /api/v1/units/{name}",
 		s.requireSession(http.HandlerFunc(s.unitsMgr.HandleGet)))
+	// Update wraps units.HandleUpdate + re-mirror validators into services (vAleditor).
 	mux.Handle("PUT /api/v1/units/{name}",
-		s.requireSession(http.HandlerFunc(s.unitsMgr.HandleUpdate)))
+		s.requireSession(http.HandlerFunc(s.handleUnitUpdateWithMirror)))
 	// POST alias for Apache environments that block PUT method pass-through.
 	mux.Handle("POST /api/v1/units/{name}/update",
-		s.requireSession(http.HandlerFunc(s.unitsMgr.HandleUpdate)))
+		s.requireSession(http.HandlerFunc(s.handleUnitUpdateWithMirror)))
 	mux.Handle("DELETE /api/v1/units/{name}",
 		s.requireSession(http.HandlerFunc(s.unitsMgr.HandleDelete)))
 	// POST alias for Apache environments that block DELETE method pass-through.
@@ -443,6 +448,18 @@ func New(d *db.DB, enricher *intel.Enricher, ingester *ingest.Ingester, cfg conf
 		s.requireSession(http.HandlerFunc(s.unitsMgr.HandleResetStatus)))
 	mux.Handle("POST /api/v1/units/reset-all",
 		s.requireSession(http.HandlerFunc(s.unitsMgr.HandleResetAll)))
+
+	// vAleditor — on-chain validator metadata editor (wallet + SSH).
+	mux.Handle("GET /api/v1/valedit",
+		s.requireSession(http.HandlerFunc(s.valeditMgr.HandleList)))
+	mux.Handle("GET /api/v1/valedit/{name}",
+		s.requireSession(http.HandlerFunc(s.valeditMgr.HandleGet)))
+	mux.Handle("POST /api/v1/valedit/sync",
+		s.requireSession(http.HandlerFunc(s.valeditMgr.HandleSync)))
+	mux.Handle("POST /api/v1/valedit/{name}/preview",
+		s.requireSession(http.HandlerFunc(s.handleValeditPreview)))
+	mux.Handle("POST /api/v1/valedit/{name}/broadcast",
+		s.requireSession(http.HandlerFunc(s.handleValeditBroadcast)))
 
 	// Multi-vProx instance management routes.
 	mux.Handle("GET /api/v1/multiprox",
@@ -782,12 +799,13 @@ func securityHeaders(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		// connect-src allows public chain REST/RPC for Keplr/Rabby wallet path (vAleditor).
 		h.Set("Content-Security-Policy",
 			"default-src 'self';"+
 				" script-src 'self';"+
 				" style-src 'self' 'unsafe-inline' https://fonts.googleapis.com;"+
 				" img-src 'self' data:;"+
-				" connect-src 'self' https://cosmos.directory;"+
+				" connect-src 'self' https: http: wss: ws: https://cosmos.directory;"+
 				" font-src 'self' https://fonts.gstatic.com;")
 		next.ServeHTTP(w, r)
 	})

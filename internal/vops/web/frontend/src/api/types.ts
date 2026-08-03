@@ -336,6 +336,75 @@ export interface CosmosUnitWithStatus extends CosmosUnit {
   status?: UnitStatus;
 }
 
+// ── vAleditor ──────────────────────────────────────────────────────────────
+
+export interface ValidatorOnChainMeta {
+  moniker: string;
+  identity: string;
+  website: string;
+  security_contact: string;
+  details: string;
+  commission_rate: string;
+  commission_max_rate: string;
+  commission_max_change_rate: string;
+  min_self_delegation?: string;
+  jailed: boolean;
+  status: string;
+  tokens?: string;
+  operator_address?: string;
+  error?: string;
+}
+
+export interface ValeditEntry {
+  name: string;
+  chain_name: string;
+  chain_id: string;
+  network_type: string;
+  vm_name: string;
+  datacenter: string;
+  valoper: string;
+  binary_path: string;
+  config_dir: string;
+  rpc_port: number;
+  api_port: number;
+  service_name: string;
+  wallet_key_name: string;
+  rest_url: string;
+  rpc_url: string;
+  fee_denom?: string;
+  gas_price?: string;
+  explorer?: string;
+  bech32_prefix?: string;
+  on_chain?: ValidatorOnChainMeta;
+  service_id?: number;
+  service_config?: Record<string, unknown>;
+}
+
+export interface ValeditWalletParams {
+  chain_id: string;
+  chain_name: string;
+  rpc: string;
+  rest: string;
+  bech32_prefix: string;
+  fee_denom?: string;
+  gas_price?: string;
+  coin_type: number;
+  valoper: string;
+}
+
+export interface ValeditEditFields {
+  moniker?: string;
+  identity?: string;
+  website?: string;
+  security_contact?: string;
+  details?: string;
+  commission_rate?: string;
+  fees?: string;
+  gas_prices?: string;
+  keyring_backend?: string;
+  keyring_password?: string;
+  confirm?: boolean;
+}
 
 export interface VProxInstance {
   id: number;

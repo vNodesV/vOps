@@ -23,6 +23,7 @@ const OperationsPage = lazy(() => import('./pages/Operations'));
 const MultiProxPage = lazy(() => import('./pages/MultiProx'));
 const AuditPage = lazy(() => import('./pages/Audit'));
 const ProxyPage = lazy(() => import('./pages/proxy'));
+const ValEditorPage = lazy(() => import('./pages/ValEditor'));
 
 import DebugPanel from './components/DebugPanel';
 import SettingsDrawer, { GearButton } from './components/SettingsDrawer';
@@ -146,6 +147,7 @@ function Shell({ children }: { children: React.ReactNode }) {
 
   const moreLinks = [
     { to: '/chains', label: 'Services' },
+    { to: '/valedit', label: 'vAleditor' },
     { to: '/multiprox', label: 'Multi-vProx' },
     { to: '/audit', label: 'Audit Log' },
     { to: '/settings', label: 'Settings' },
@@ -338,6 +340,7 @@ export default function App() {
                 <Route path="/proxy" element={<ProxyPage />} />
                 <Route path="/services" element={<Navigate to="/settings" replace />} />
                 <Route path="/chains" element={<CosmosNodes />} />
+                <Route path="/valedit" element={<ValEditorPage />} />
                 <Route path="/multiprox" element={<MultiProxPage />} />
                 <Route path="/audit" element={<AuditPage />} />
                 <Route path="/settings" element={<SettingsPage />} />

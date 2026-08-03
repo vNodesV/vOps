@@ -71,8 +71,9 @@ AGENT_DIRECTIVE.md
 doc.go
 scripts/*.*
 
-# Environment files
+# Environment files / tokens
 .env
+.cf_token
 !.env.example
 
 # IDE and editor files
