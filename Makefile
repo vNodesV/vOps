@@ -78,10 +78,15 @@ GOPATH_BIN := $(or $(_RAW_GOBIN),$(if $(filter %/bin,$(GOPATH)),$(GOPATH),$(GOPA
 # Go tree, the module-cache toolchain has a clean stdlib. Prefer it when present,
 # but ONLY if its version matches the active `go` binary — prevents stdlib mismatch
 # when multiple toolchains are cached (e.g. 1.25.7 active, 1.26.2 cached → reject).
-# Falls back to the current GOROOT transparently (no persistent state is changed).
+# If no matching toolchain is cached, fall back to the active `go` binary's
+# COMPILED-IN GOROOT (`env -u GOROOT go env GOROOT`) — this ignores a stale
+# `export GOROOT=$HOME/go` in the shell profile, which is the classic server
+# failure mode (mixed old/new stdlib under ~/go → "ctrlEmpty redeclared").
+# Transparent: no persistent state is changed.
+_GO_REAL_GOROOT   := $(shell env -u GOROOT go env GOROOT 2>/dev/null || echo "$(GOROOT)")
 _GO_VERSION       := $(shell go version | awk '{print $$3}')
 _TOOLCHAIN_GOROOT := $(shell find $(GOPATH)/pkg/mod/golang.org -maxdepth 1 -name "toolchain@v0.0.1-$(_GO_VERSION).*" 2>/dev/null | head -1)
-EFFECTIVE_GOROOT  := $(if $(_TOOLCHAIN_GOROOT),$(_TOOLCHAIN_GOROOT),$(GOROOT))
+EFFECTIVE_GOROOT  := $(if $(_TOOLCHAIN_GOROOT),$(_TOOLCHAIN_GOROOT),$(_GO_REAL_GOROOT))
 
 # Public targets only — internal helpers (_dirs, _geo, _config-*, _env, _frontend, _sudoers,
 # _service-*, _system-user-vops, _reset-stale-services, …) are intentionally excluded from
