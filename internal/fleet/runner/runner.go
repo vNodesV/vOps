@@ -67,6 +67,21 @@ func New() *Runner { return &Runner{} }
 //   - dryRun:    passes --dry-run flag to the script
 //   - env:       additional KEY=VALUE pairs prepended to the command
 func (r *Runner) Deploy(vm config.VM, chain, component, script string, dryRun bool, env map[string]string) Result {
+	return r.deploy(vm, chain, "", component, script, dryRun, env)
+}
+
+// DeployWithFallback runs chain/component/script.sh, or fallbackChain's script
+// when the chain-specific script does not exist on the VM. The existence check
+// and execution happen in a single remote shell command so the script is run
+// at most once (no double-broadcast if the chain script fails mid-execution).
+func (r *Runner) DeployWithFallback(vm config.VM, chain, fallbackChain, component, script string, dryRun bool, env map[string]string) Result {
+	if !safeSegment.MatchString(fallbackChain) {
+		return Result{Err: fmt.Errorf("runner: invalid fallback chain parameters (alphanumeric, hyphen, underscore only)")}
+	}
+	return r.deploy(vm, chain, fallbackChain, component, script, dryRun, env)
+}
+
+func (r *Runner) deploy(vm config.VM, chain, fallbackChain, component, script string, dryRun bool, env map[string]string) Result {
 	// Validate path-segment parameters to prevent traversal and shell injection.
 	if !safeSegment.MatchString(chain) || !safeSegment.MatchString(component) || !safeSegment.MatchString(script) {
 		return Result{Err: fmt.Errorf("runner: invalid script parameters (alphanumeric, hyphen, underscore only)")}
@@ -78,13 +93,22 @@ func (r *Runner) Deploy(vm config.VM, chain, component, script string, dryRun bo
 	}
 	defer c.Close()
 
-	scriptPath := fmt.Sprintf("%s/chains/%s/%s/%s.sh", scriptBase, chain, component, script)
+	scriptPath := fmt.Sprintf("$HOME/vOps/scripts/chains/%s/%s/%s.sh", chain, component, script)
 
 	var envStr string
+	var stdinData string
+	var stdinPrefix string
 	for k, v := range env {
 		// Validate env key: must be a valid shell identifier.
 		if !safeSegment.MatchString(k) {
 			return Result{Err: fmt.Errorf("runner: invalid env key %q (alphanumeric and underscore only)", k)}
+		}
+		// Secrets are passed via stdin instead of the remote command line so
+		// they are not visible in process argv / ps on the remote host.
+		if k == "KEYRING_PASSWORD" {
+			stdinData = v + "\n"
+			stdinPrefix = "IFS= read -r KEYRING_PASSWORD; export KEYRING_PASSWORD; "
+			continue
 		}
 		// Use single-quote escaping to prevent command substitution in values.
 		envStr += fmt.Sprintf("%s=%s ", k, shellQuote(v))
@@ -95,11 +119,25 @@ func (r *Runner) Deploy(vm config.VM, chain, component, script string, dryRun bo
 		dryRunFlag = " --dry-run"
 	}
 
-	cmd := fmt.Sprintf("bash %s%s", scriptPath, dryRunFlag)
+	var cmd string
+	if fallbackChain != "" && fallbackChain != chain {
+		fallbackPath := fmt.Sprintf("$HOME/vOps/scripts/chains/%s/%s/%s.sh", fallbackChain, component, script)
+		cmd = fmt.Sprintf(`if [ -f "%s" ]; then bash "%s"%s; else bash "%s"%s; fi`,
+			scriptPath, scriptPath, dryRunFlag, fallbackPath, dryRunFlag)
+	} else {
+		cmd = fmt.Sprintf(`bash "%s"%s`, scriptPath, dryRunFlag)
+	}
 	if envStr != "" {
 		cmd = envStr + cmd
 	}
+	if stdinPrefix != "" {
+		cmd = stdinPrefix + cmd
+	}
 
+	if stdinData != "" {
+		out, err := c.RunInput(cmd, stdinData)
+		return Result{Output: out, Err: err}
+	}
 	out, err := c.Run(cmd)
 	return Result{Output: out, Err: err}
 }

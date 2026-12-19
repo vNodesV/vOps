@@ -227,7 +227,7 @@ export function FleetScanPanel() {
                       datacenter: vm.datacenter,
                     });
                     setRegistered((prev) => new Set(prev).add(vm.name));
-                  } catch (_) { /* individual errors shown per-row */ }
+                  } catch { /* individual errors shown per-row */ }
                 }
               }}
               disabled={registerMut.isPending}
@@ -303,7 +303,7 @@ export function FleetScanPanel() {
                                   datacenter: vm.datacenter,
                                 });
                                 setRegistered((prev) => new Set(prev).add(vm.name));
-                              } catch (_) {}
+                              } catch { /* ignore */ }
                             }}
                             disabled={registerMut.isPending}
                             className="btn btn-secondary btn-sm"

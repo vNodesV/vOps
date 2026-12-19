@@ -46,6 +46,10 @@ type IPLimiter struct {
 	// limiter pool per ip.
 	pool sync.Map // ip(string) -> *rate.Limiter
 
+	// elevated-but-bounded limiter pool for referer-bypass requests.
+	refererPool sync.Map // ip(string) -> *rate.Limiter
+	refererSeen sync.Map // ip(string) -> time.Time (last use)
+
 	// auto-quarantine
 	autoRule    *AutoRule
 	autoState   sync.Map // ip -> *strikeState
@@ -72,7 +76,7 @@ type IPLimiter struct {
 	// behavior
 	enforceDefaults       bool            // if true, defaults also 429 via Allow(); else Wait()
 	bypassIPs             map[string]bool // IPs that skip rate limiting entirely
-	refererBypassPrefixes []string        // skip rate limiting when Referer matches any prefix
+	refererBypassPrefixes []string        // elevated-budget rate limit when Referer matches a prefix
 
 	// JSONL filter
 	logImportantOnly bool
@@ -177,8 +181,11 @@ func WithBypassIPs(ips []string) Option {
 	}
 }
 
-// WithRefererBypassPrefixes registers URL prefixes that skip rate limiting when
-// the request's Referer header matches any prefix (e.g., "https://ping.pub/").
+// WithRefererBypassPrefixes registers URL prefixes that receive an elevated
+// (but still bounded) rate budget when the request's Referer header matches a
+// prefix (e.g., "https://ping.pub/"). Referer is client-controlled, so this is
+// intentionally NOT an unlimited bypass: matching requests get 10x the default
+// rate and 5x the default burst, and are still subject to a hard 429 ceiling.
 func WithRefererBypassPrefixes(prefixes []string) Option {
 	return func(l *IPLimiter) {
 		for _, p := range prefixes {
@@ -302,11 +309,25 @@ func (l *IPLimiter) Middleware(next http.Handler) http.Handler {
 			return
 		}
 
-		// Referer bypass: skip rate limiting when Referer matches a trusted prefix.
+		// Referer-elevated budget: Referer is spoofable, so matching requests
+		// get a higher bounded rate rather than an unlimited bypass.
 		if len(l.refererBypassPrefixes) > 0 {
 			referer := r.Header.Get("Referer")
 			for _, prefix := range l.refererBypassPrefixes {
-				if strings.HasPrefix(referer, prefix) {
+				if referer != "" && strings.HasPrefix(referer, prefix) {
+					rl := l.refererLimiterFor(ip)
+					if !rl.Allow() {
+						l.logAccessLimited(ip, r, "RATE_LIMIT_EXCEEDED")
+						w.Header().Set("Retry-After", "1")
+						w.Header().Set("X-RateLimit-Status", "blocked")
+						http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)
+						l.logEvent(ip, r, "429")
+						if OnRateLimitHit != nil {
+							OnRateLimitHit()
+						}
+						return
+					}
+					w.Header().Set("X-RateLimit-Status", "elevated")
 					r = r.WithContext(context.WithValue(r.Context(), ctxStatusKey, "bypass"))
 					next.ServeHTTP(w, r)
 					return
@@ -463,6 +484,16 @@ func (l *IPLimiter) sweep() {
 		return true
 	})
 
+	// Evict idle referer-bypass limiter entries (no use in 10 minutes).
+	l.refererSeen.Range(func(key, val any) bool {
+		ip := key.(string)
+		if ts, ok := val.(time.Time); ok && ts.Before(staleThreshold) {
+			l.refererSeen.Delete(ip)
+			l.refererPool.Delete(ip)
+		}
+		return true
+	})
+
 	// Evict idle pool entries (IPs with no override and no recent activity).
 	// We can't track "last used" without adding overhead, so we evict entries
 	// that have no override and no auto-state — they'll be recreated on demand.
@@ -519,6 +550,26 @@ func (l *IPLimiter) limiterFor(ip string) *rate.Limiter {
 	}
 	lim := rate.NewLimiter(rate.Limit(spec.RPS), spec.Burst)
 	actual, _ := l.pool.LoadOrStore(ip, lim)
+	return actual.(*rate.Limiter)
+}
+
+// refererLimiterFor returns the bounded elevated-budget limiter for a
+// referer-bypass request (10x default RPS, 5x default burst).
+func (l *IPLimiter) refererLimiterFor(ip string) *rate.Limiter {
+	l.refererSeen.Store(ip, l.now())
+	if v, ok := l.refererPool.Load(ip); ok {
+		return v.(*rate.Limiter)
+	}
+	rps := l.defaults.RPS * 10
+	if rps < 10 {
+		rps = 10
+	}
+	burst := l.defaults.Burst * 5
+	if burst < 20 {
+		burst = 20
+	}
+	lim := rate.NewLimiter(rate.Limit(rps), burst)
+	actual, _ := l.refererPool.LoadOrStore(ip, lim)
 	return actual.(*rate.Limiter)
 }
 

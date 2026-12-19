@@ -134,7 +134,7 @@ type Server struct {
 
 	// P2P TCP proxy state.
 	p2pListeners []net.Listener
-	p2pClose     func()
+	p2pSem       chan struct{} // bounds concurrent P2P bridge connections
 
 	// Cleanup hooks set during Start.
 	stopCounterTicker func()
@@ -551,6 +551,18 @@ func (s *Server) cleanup() {
 func (s *Server) startP2PProxies() error {
 	var listeners []net.Listener
 	usedPorts := make(map[int]string)
+	// Regenerate the connection semaphore so a failed/restarted startup does
+	// not inherit stale state.
+	if s.p2pSem == nil {
+		s.p2pSem = make(chan struct{}, 512)
+	}
+
+	fail := func(err error) error {
+		for _, l := range listeners {
+			_ = l.Close()
+		}
+		return err
+	}
 
 	for _, ch := range s.chains {
 		if !ch.P2P.Enabled {
@@ -571,18 +583,18 @@ func (s *Server) startP2PProxies() error {
 
 		// Check port collision
 		if other, ok := usedPorts[listenPort]; ok {
-			return fmt.Errorf("p2p: chain %q listen_port %d conflicts with chain %q", ch.ChainName, listenPort, other)
+			return fail(fmt.Errorf("p2p: chain %q listen_port %d conflicts with chain %q", ch.ChainName, listenPort, other))
 		}
 		usedPorts[listenPort] = ch.ChainName
 
-		addr := fmt.Sprintf(":%d", listenPort)
+		addr := net.JoinHostPort("", fmt.Sprintf("%d", listenPort))
 		l, err := net.Listen("tcp", addr)
 		if err != nil {
-			return fmt.Errorf("p2p: chain %q listen %s: %w", ch.ChainName, addr, err)
+			return fail(fmt.Errorf("p2p: chain %q listen %s: %w", ch.ChainName, addr, err))
 		}
 		listeners = append(listeners, l)
 
-		target := fmt.Sprintf("%s:%d", targetIP, targetPort)
+		target := net.JoinHostPort(targetIP, fmt.Sprintf("%d", targetPort))
 		chainName := ch.ChainName
 		go s.p2pAcceptLoop(l, chainName, target, listenPort)
 		applog.Print("INFO", "p2p", "listener_started", applog.F("chain", chainName),
@@ -594,8 +606,10 @@ func (s *Server) startP2PProxies() error {
 }
 
 // p2pAcceptLoop accepts incoming TCP connections and bridges them to the target.
+// Transient accept errors are retried with backoff; only a closed listener exits.
 func (s *Server) p2pAcceptLoop(l net.Listener, chainName, target string, port int) {
 	defer l.Close()
+	backoff := 5 * time.Millisecond
 	for {
 		conn, err := l.Accept()
 		if err != nil {
@@ -605,9 +619,27 @@ func (s *Server) p2pAcceptLoop(l net.Listener, chainName, target string, port in
 			}
 			applog.Print("ERROR", "p2p", "accept_error", applog.F("chain", chainName),
 				applog.F("error", err.Error()))
-			return
+			select {
+			case <-time.After(backoff):
+			}
+			if backoff < time.Second {
+				backoff *= 2
+			}
+			continue
 		}
-		go s.p2pBridge(conn, chainName, target, port)
+		backoff = 5 * time.Millisecond
+		// Bound concurrent bridge connections so a flood cannot exhaust FDs/goroutines.
+		select {
+		case s.p2pSem <- struct{}{}:
+		default:
+			applog.Print("WARN", "p2p", "conn_limit", applog.F("chain", chainName))
+			_ = conn.Close()
+			continue
+		}
+		go func(c net.Conn) {
+			defer func() { <-s.p2pSem }()
+			s.p2pBridge(c, chainName, target, port)
+		}(conn)
 	}
 }
 
@@ -616,7 +648,13 @@ func (s *Server) p2pAcceptLoop(l net.Listener, chainName, target string, port in
 func (s *Server) p2pBridge(inbound net.Conn, chainName, target string, port int) {
 	defer inbound.Close()
 
-	outbound, err := net.DialTimeout("tcp", target, 10*time.Second)
+	if tc, ok := inbound.(*net.TCPConn); ok {
+		_ = tc.SetKeepAlive(true)
+		_ = tc.SetKeepAlivePeriod(30 * time.Second)
+	}
+
+	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+	outbound, err := dialer.Dial("tcp", target)
 	if err != nil {
 		applog.Print("WARN", "p2p", "dial_error", applog.F("chain", chainName),
 			applog.F("target", target), applog.F("error", err.Error()))

@@ -12,7 +12,15 @@ import (
 	"time"
 )
 
-var httpClient = &http.Client{Timeout: 10 * time.Second}
+// httpClient never follows redirects: redirect targets are not re-validated by
+// SafeRESTURL, so a public URL redirecting to an internal/metadata endpoint
+// would otherwise bypass the SSRF guard.
+var httpClient = &http.Client{
+	Timeout: 10 * time.Second,
+	CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	},
+}
 
 // OnChainMeta is the editable validator description + commission from staking REST.
 type OnChainMeta struct {
@@ -127,20 +135,34 @@ func SafeRESTURL(raw string, allowPrivate bool) bool {
 	if u.User != nil {
 		return false
 	}
-	ip := net.ParseIP(host)
-	if ip != nil {
-		if ip.IsUnspecified() || ip.IsMulticast() {
+	validIP := func(ip net.IP) bool {
+		if ip.IsUnspecified() || ip.IsMulticast() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
 			return false
 		}
-		if !allowPrivate && (ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()) {
+		if !allowPrivate && (ip.IsLoopback() || ip.IsPrivate()) {
 			return false
 		}
 		return true
 	}
-	// Hostname — allow; browser/server will resolve. Block localhost aliases when !allowPrivate.
+	if ip := net.ParseIP(host); ip != nil {
+		return validIP(ip)
+	}
 	lh := strings.ToLower(host)
 	if !allowPrivate && (lh == "localhost" || strings.HasSuffix(lh, ".localhost") || lh == "metadata.google.internal") {
 		return false
+	}
+	// Hostname — resolve now and validate every resolved address to catch
+	// hostnames pointing at loopback/private/metadata addresses.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil || len(addrs) == 0 {
+		return false
+	}
+	for _, a := range addrs {
+		if !validIP(a.IP) {
+			return false
+		}
 	}
 	return true
 }

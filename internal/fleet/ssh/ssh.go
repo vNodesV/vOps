@@ -183,6 +183,66 @@ func (c *Client) RunInput(cmd, stdinData string) (string, error) {
 	return string(out), err
 }
 
+// RunBinary executes cmd on the remote host, streaming raw stdout bytes to out.
+// stderr is captured (tail-limited) and included in the returned error on a
+// non-zero exit so callers can surface remote failure context without buffering
+// potentially large binary stdout in memory. stdinData, when non-empty, is
+// piped to the remote command's stdin.
+func (c *Client) RunBinary(cmd, stdinData string, out io.Writer) error {
+	sess, err := c.c.NewSession()
+	if err != nil {
+		return fmt.Errorf("fleet/ssh: new session: %w", err)
+	}
+	defer sess.Close()
+
+	if stdinData != "" {
+		sess.Stdin = strings.NewReader(stdinData)
+	}
+	if out != nil {
+		sess.Stdout = out
+	}
+	stderr := newBoundedBuffer(64 * 1024)
+	sess.Stderr = stderr
+
+	err = sess.Run(cmd)
+	if err != nil {
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			return fmt.Errorf("fleet/ssh: command failed: %w: %s", err, msg)
+		}
+		return fmt.Errorf("fleet/ssh: command failed: %w", err)
+	}
+	return nil
+}
+
+// boundedBuffer is an io.Writer that retains only the last max bytes written.
+// It keeps memory bounded when capturing diagnostics from a streaming process.
+type boundedBuffer struct {
+	max int
+	buf []byte
+}
+
+func newBoundedBuffer(max int) *boundedBuffer {
+	if max < 1 {
+		max = 1
+	}
+	return &boundedBuffer{max: max}
+}
+
+func (b *boundedBuffer) Write(p []byte) (int, error) {
+	if len(p) >= b.max {
+		b.buf = append(b.buf[:0], p[len(p)-b.max:]...)
+		return len(p), nil
+	}
+	if len(b.buf)+len(p) > b.max {
+		excess := len(b.buf) + len(p) - b.max
+		b.buf = append(b.buf[:0], b.buf[excess:]...)
+	}
+	b.buf = append(b.buf, p...)
+	return len(p), nil
+}
+
+func (b *boundedBuffer) String() string { return string(b.buf) }
+
 // RunStream executes cmd on the remote host, calling lineCallback for each
 // line of combined stdout+stderr as it arrives. If stdinData is non-empty it
 // is written to the process stdin before the command starts (use for sudo -S).

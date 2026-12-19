@@ -7,6 +7,32 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [v2.0.0] — 2026-12-18
+
+### Security
+- **vAleditor SSRF**: `SafeRESTURL` now resolves hostnames and rejects loopback/private/link-local/metadata addresses (fail-closed), and the on-chain REST client no longer follows redirects (`ErrUseLastResponse`)
+- **vAleditor SSH secret handling**: `KEYRING_PASSWORD` is passed to the remote script over stdin instead of appearing in the remote command line/process args
+- **vAleditor SSH fallback**: `DeployWithFallback` selects the chain script or `generic` fallback in a single remote command — a failed broadcast can no longer trigger a second broadcast via fallback
+- **vProx referer bypass**: Referer-matched requests no longer skip rate limiting entirely; they receive a bounded elevated budget (10× RPS, 5× burst, per-IP sweep), still subject to 429s and `X-RateLimit-Status: elevated`
+- **vProx P2P proxy**: bounded concurrent bridge connections (512), exponential-backoff accept retry, listener cleanup on partial startup failure, dial timeout/keepalive, `net.JoinHostPort` for IPv6-safe addresses
+- **multiprox SSRF check**: DNS resolution in `isDangerousHost` now has a 3s timeout
+- **vOps settings API**: `/api/v1/settings/api/config/current` reloads from disk and updates in-memory config; saves refresh cached config instead of serving stale startup config
+
+### Fixed
+- **vOps vProx version ldflag**: `VPROX_VERSION` defined before `VOPS_LDFLAGS` so `vops version --long` / `vops vprox version` report the real vProx version
+- **OSINT nil dereference**: brand-new IPs no longer panic when `GetIPAccount` returns `(nil, nil)`
+- **IP account upsert**: `INSERT ... ON CONFLICT DO UPDATE` now preserves existing values for empty/zero fields (explicit CASE guards instead of COALESCE)
+- **vAleditor list**: bounded concurrency (8), 20s overall deadline, scan errors logged and `rows.Err()` checked
+- **vProx logs**: lifecycle timestamps use RFC3339 consistently
+- **vOps SSH client**: added missing `RunBinary` + bounded stderr buffer (fixes `internal/fleet/ssh` tests)
+
+### Changed
+- **vAleditor UI**: REST URL input debounced (400ms) before on-chain query
+- **Frontend lint**: removed unused catch bindings in `InfraPanel`
+- Frontend `dist/` rebuilt; `cmd/vops/VERSION` and `cmd/vprox/VERSION` → `2.0.0`
+
+---
+
 ## [v1.7.2] — 2026-07-17 (branch: `vOps_v1.7.2`)
 
 ### Added

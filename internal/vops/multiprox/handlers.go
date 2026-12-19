@@ -37,7 +37,9 @@ func isDangerousHost(rawURL string) bool {
 	if ip == nil {
 		// Hostname — resolve it now so DNS rebinding and hostname-based SSRF
 		// are caught at validation time rather than request time.
-		addrs, lookupErr := net.DefaultResolver.LookupHost(context.Background(), hostname)
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		addrs, lookupErr := net.DefaultResolver.LookupHost(ctx, hostname)
 		if lookupErr != nil {
 			return true // unresolvable is dangerous
 		}

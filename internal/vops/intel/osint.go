@@ -279,7 +279,7 @@ func (e *Enricher) OSINTStream(ctx context.Context, ip string, emit func(EnrichP
 		emit(EnrichProgress{Step: "save", Msg: "Saving results\u2026", Pct: 90})
 
 		acc, err := e.db.GetIPAccount(ip)
-		if err != nil {
+		if err != nil || acc == nil {
 			acc = &db.IPAccount{
 				IP:          ip,
 				FirstSeen:   nowISO,

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/vNodesV/vOps/internal/logging"
@@ -142,24 +143,52 @@ func (h *Handlers) HandleList(w http.ResponseWriter, r *http.Request) {
 		var x rowT
 		if err := rows.Scan(&x.name, &x.chainName, &x.chainID, &x.networkType, &x.vmName, &x.dc,
 			&x.valoper, &x.binaryPath, &x.configDir, &x.serviceName, &x.rpcPort, &x.apiPort); err != nil {
+			logging.Print("WRN", "valedit", "row scan failed", logging.F("err", err))
 			continue
 		}
 		raw = append(raw, x)
 	}
+	if err := rows.Err(); err != nil {
+		logging.Print("ERR", "valedit", "list rows", logging.F("err", err))
+	}
 	rows.Close()
 
 	fetchLive := r.URL.Query().Get("live") != "0"
-	out := make([]ValidatorEntry, 0, len(raw))
-	for _, x := range raw {
-		e := h.buildEntry(x.name, x.chainName, x.chainID, x.networkType, x.vmName, x.dc,
+	out := make([]ValidatorEntry, len(raw))
+	for i, x := range raw {
+		out[i] = h.buildEntry(x.name, x.chainName, x.chainID, x.networkType, x.vmName, x.dc,
 			x.valoper, x.binaryPath, x.configDir, x.serviceName, x.rpcPort, x.apiPort)
-		if fetchLive && e.RESTURL != "" && e.Valoper != "" && SafeRESTURL(e.RESTURL, true) {
-			ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
-			meta := FetchOnChainMeta(ctx, e.RESTURL, e.Valoper)
-			cancel()
-			e.OnChain = &meta
+	}
+
+	if fetchLive {
+		// Bound on-chain metadata fetches: at most 8 concurrent requests and an
+		// overall deadline so a slow/unreachable REST endpoint cannot stall the list.
+		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+		defer cancel()
+		sem := make(chan struct{}, 8)
+		var wg sync.WaitGroup
+		for i := range out {
+			e := &out[i]
+			if e.RESTURL == "" || e.Valoper == "" {
+				continue
+			}
+			wg.Add(1)
+			go func(e *ValidatorEntry) {
+				defer wg.Done()
+				select {
+				case sem <- struct{}{}:
+				case <-ctx.Done():
+					return
+				}
+				defer func() { <-sem }()
+				if !SafeRESTURL(e.RESTURL, true) {
+					return
+				}
+				meta := FetchOnChainMeta(ctx, e.RESTURL, e.Valoper)
+				e.OnChain = &meta
+			}(e)
 		}
-		out = append(out, e)
+		wg.Wait()
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"validators": out})
 }

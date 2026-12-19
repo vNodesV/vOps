@@ -80,10 +80,10 @@ func Line(level, module, event string, fields ...Field) string {
 //
 // Example:
 //
-//	10:23AM NEW ID=BUP1A2B status=STARTED method=AUTO module=backup
-//	10:23AM UPD ID=BUP1A2B status=COMPLETED module=backup
+//	2026-07-12T10:23:45-04:00 NEW ID=BUP1A2B status=STARTED method=AUTO module=backup
+//	2026-07-12T10:23:45-04:00 UPD ID=BUP1A2B status=COMPLETED module=backup
 func LineLifecycle(lifecycle, module string, fields ...Field) string {
-	ts := time.Now().Local().Format("3:04PM")
+	ts := time.Now().Local().Format("2006-01-02T15:04:05Z07:00")
 	lifecycle = strings.ToUpper(strings.TrimSpace(lifecycle))
 	if lifecycle == "" {
 		lifecycle = "INF"

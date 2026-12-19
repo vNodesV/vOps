@@ -48,7 +48,7 @@ func (s *Server) runValeditSSH(w http.ResponseWriter, r *http.Request, dryRun bo
 		http.Error(w, "invalid JSON", http.StatusBadRequest)
 		return
 	}
-	// Zero password from struct copy after use.
+	// Clear the password after the request completes (decoded struct is local).
 	defer func() { fields.KeyringPassword = "" }()
 
 	if !dryRun && !fields.Confirm {
@@ -144,7 +144,10 @@ func (s *Server) runValeditSSH(w http.ResponseWriter, r *http.Request, dryRun bo
 	}
 	if fields.KeyringPassword != "" {
 		env["KEYRING_PASSWORD"] = fields.KeyringPassword
+		// Never keep the secret in the handler struct after copying to env.
+		fields.KeyringPassword = ""
 	}
+	defer func() { env["KEYRING_PASSWORD"] = "" }()
 
 	if dryRun {
 		result := deployEditValidator(s, *vm, chain, true, env)
@@ -206,9 +209,12 @@ func (s *Server) runValeditSSH(w http.ResponseWriter, r *http.Request, dryRun bo
 	}
 
 	send("start", fmt.Sprintf("Broadcasting edit-validator for %s on %s …", name, entry.VMName))
-	// Keepalive while Deploy blocks.
+	// Keepalive while Deploy blocks; wait for the goroutine to exit before
+	// returning so it cannot write to the ResponseWriter after the handler ends.
 	done := make(chan struct{})
+	keepaliveDone := make(chan struct{})
 	go func() {
+		defer close(keepaliveDone)
 		t := time.NewTicker(15 * time.Second)
 		defer t.Stop()
 		for {
@@ -226,6 +232,7 @@ func (s *Server) runValeditSSH(w http.ResponseWriter, r *http.Request, dryRun bo
 
 	result := deployEditValidator(s, *vm, chain, false, env)
 	close(done)
+	<-keepaliveDone
 
 	// Never echo keyring password.
 	out := result.Output
@@ -242,25 +249,25 @@ func (s *Server) runValeditSSH(w http.ResponseWriter, r *http.Request, dryRun bo
 }
 
 // deployEditValidator runs chains/{chain}/validator/edit_validator.sh, falling
-// back to chains/generic/validator/edit_validator.sh when the chain script is missing.
+// back to chains/generic/validator/edit_validator.sh only when the chain
+// script does not exist on the VM. The existence check and execution run in
+// one remote shell command so a failed broadcast is never re-executed.
 func deployEditValidator(s *Server, vm fleetconfig.VM, chain string, dryRun bool, env map[string]string) struct {
 	Output string
 	Err    error
 } {
-	r := s.fleetSvc.Runner().Deploy(vm, chain, "validator", "edit_validator", dryRun, env)
-	if r.Err != nil && chain != "generic" {
-		r2 := s.fleetSvc.Runner().Deploy(vm, "generic", "validator", "edit_validator", dryRun, env)
-		if r2.Err == nil || len(r2.Output) > len(r.Output) {
-			return struct {
-				Output string
-				Err    error
-			}{Output: r2.Output, Err: r2.Err}
-		}
-	}
-	return struct {
+	var r struct {
 		Output string
 		Err    error
-	}{Output: r.Output, Err: r.Err}
+	}
+	if chain == "generic" {
+		res := s.fleetSvc.Runner().Deploy(vm, chain, "validator", "edit_validator", dryRun, env)
+		r.Output, r.Err = res.Output, res.Err
+		return r
+	}
+	res := s.fleetSvc.Runner().DeployWithFallback(vm, chain, "generic", "validator", "edit_validator", dryRun, env)
+	r.Output, r.Err = res.Output, res.Err
+	return r
 }
 
 func validateEditFields(f valedit.EditFields) error {

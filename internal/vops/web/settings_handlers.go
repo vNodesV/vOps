@@ -534,10 +534,25 @@ func (s *Server) readChainEntries() []chainEntry {
 	return result
 }
 
+// reloadVopsConfig refreshes the in-memory vops config from disk so settings
+// reads reflect saves without requiring a restart.
+func (s *Server) reloadVopsConfig() {
+	cfgPath := s.vopsConfigPath()
+	cfg, err := vopscfg.Load(cfgPath)
+	if err != nil {
+		return
+	}
+	s.cfg = cfg
+}
+
 func (s *Server) handleAPISettingsCurrent(w http.ResponseWriter, _ *http.Request) {
-	// Use the in-memory config from server startup — avoids re-parsing TOML
-	// from disk on every settings page load. Save handlers update s.cfg after
-	// writing to disk.
+	// Reload from disk so saves via the settings API are reflected immediately
+	// (fall back to the in-memory config if the file cannot be parsed).
+	if cfgPath := s.vopsConfigPath(); cfgPath != "" {
+		if diskCfg, err := vopscfg.Load(cfgPath); err == nil {
+			s.cfg = diskCfg
+		}
+	}
 	cfg := s.cfg
 
 	// Marshal redacted config as TOML string for the vops panel.
@@ -1122,6 +1137,7 @@ func (s *Server) handleAPISettingsSave(section string) http.HandlerFunc {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not save config"})
 			return
 		}
+		s.reloadVopsConfig()
 		logging.Print("INF", "settings", "config saved", logging.F("section", section))
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "section": section})
 	}
@@ -1167,6 +1183,7 @@ func (s *Server) handleAPIIntelKeys(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "could not save config"})
 		return
 	}
+	s.reloadVopsConfig()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 

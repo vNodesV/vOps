@@ -48,12 +48,17 @@ export default function ValEditModal({ entry, onClose, onDone }: Props) {
   const [keyringBackend, setKeyringBackend] = useState('file');
   const [keyringPass, setKeyringPass] = useState('');
   const [restOverride, setRestOverride] = useState(entry.rest_url || '');
+  const [restDebounced, setRestDebounced] = useState(restOverride);
+  useEffect(() => {
+    const t = setTimeout(() => setRestDebounced(restOverride.trim()), 400);
+    return () => clearTimeout(t);
+  }, [restOverride]);
 
   const wallets = detectWallets();
 
   const detailQ = useQuery({
-    queryKey: ['valedit', entry.name, restOverride],
-    queryFn: () => getValedit(entry.name, restOverride || undefined),
+    queryKey: ['valedit', entry.name, restDebounced],
+    queryFn: () => getValedit(entry.name, restDebounced || undefined),
   });
 
   useEffect(() => {
