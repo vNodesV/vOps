@@ -74,11 +74,13 @@ scripts/*.*
 # Environment files / tokens
 .env
 .cf_token
+.env_configs/
 !.env.example
 
 # IDE and editor files
 .vscode/
 .idea/
+.claude/
 *.swp
 *.swo
 *~
