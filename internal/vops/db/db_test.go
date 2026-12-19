@@ -17,6 +17,34 @@ func openTestDB(t *testing.T) *db.DB {
 	return d
 }
 
+func TestPragmasApplied(t *testing.T) {
+	d := openTestDB(t)
+
+	var mode string
+	if err := d.QueryRow("PRAGMA journal_mode").Scan(&mode); err != nil {
+		t.Fatalf("journal_mode: %v", err)
+	}
+	if mode != "wal" {
+		t.Errorf("journal_mode = %q, want wal", mode)
+	}
+
+	var fk int
+	if err := d.QueryRow("PRAGMA foreign_keys").Scan(&fk); err != nil {
+		t.Fatalf("foreign_keys: %v", err)
+	}
+	if fk != 1 {
+		t.Errorf("foreign_keys = %d, want 1", fk)
+	}
+
+	var bt int
+	if err := d.QueryRow("PRAGMA busy_timeout").Scan(&bt); err != nil {
+		t.Fatalf("busy_timeout: %v", err)
+	}
+	if bt != 5000 {
+		t.Errorf("busy_timeout = %d, want 5000", bt)
+	}
+}
+
 func TestOpenAndMigrate(t *testing.T) {
 	d := openTestDB(t)
 	// Stats should return zero counts on empty DB

@@ -51,9 +51,9 @@ export async function apiFetch<T>(
     : { 'X-CSRF-Token': getCSRFToken() };
 
   const res = await fetch(BASE + path, {
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json', ...csrfHeaders, ...options?.headers },
     ...options,
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', ...options?.headers, ...csrfHeaders },
   });
   if (res.status === 302 || res.redirected) {
     window.location.href = BASE + '/login';

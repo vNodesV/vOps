@@ -52,14 +52,21 @@ func (s *Server) handleAPIArchiveStats(w http.ResponseWriter, _ *http.Request) {
 func (s *Server) handleAPIBackupAndIngest(w http.ResponseWriter, r *http.Request) {
 	bin := s.cfg.VOps.VProxBin
 	if bin == "" {
-		var err error
-		bin, err = exec.LookPath("vProx")
-		if err != nil {
-			writeJSON(w, http.StatusServiceUnavailable, map[string]string{
-				"error": "vProx binary not found in PATH; set vprox_bin in vops.toml",
-			})
-			return
-		}
+		bin = "vProx"
+	}
+	// Resolve the configured binary. If it isn't executable (e.g. a stale
+	// lowercase "vprox" from an old sample config), fall back to the canonical
+	// "vProx" name before giving up.
+	if resolved, err := exec.LookPath(bin); err == nil {
+		bin = resolved
+	} else if fallback, ferr := exec.LookPath("vProx"); ferr == nil {
+		logging.Print("WARN", "web", "vprox_bin not executable; falling back to vProx", logging.F("bin", bin))
+		bin = fallback
+	} else {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+			"error": "vProx binary not found in PATH; set vprox_bin in vops.toml",
+		})
+		return
 	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)

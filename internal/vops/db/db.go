@@ -22,7 +22,9 @@ func Open(path string) (*DB, error) {
 		return nil, fmt.Errorf("db: create dir %s: %w", dir, err)
 	}
 
-	dsn := path + "?_journal_mode=WAL&_busy_timeout=5000&_synchronous=NORMAL&_cache_size=-64000&_foreign_keys=on"
+	// modernc.org/sqlite applies PRAGMAs via repeated "_pragma=name(value)"
+	// query params. mattn-style "_journal_mode=..." params are silently ignored.
+	dsn := path + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=cache_size(-64000)&_pragma=foreign_keys(on)"
 	sqlDB, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("db: open %s: %w", path, err)

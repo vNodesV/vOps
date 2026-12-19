@@ -34,9 +34,9 @@ db_path = ""
 archives_dir = ""
 
 # Path to the vProx executable used by the "Refresh" (backup) dashboard button.
-# Default: "vprox" (resolved from $PATH at runtime).
+# Default: "vProx" (resolved from $PATH at runtime).
 # Override if vProx is installed at a non-standard location.
-vprox_bin = "vprox"
+vprox_bin = "vProx"
 
 # How often (seconds) to poll archives_dir for new archives.
 # Set to 0 to disable background polling (use on-demand ingest only).

@@ -336,6 +336,26 @@ func redactVopsConfig(cfg vopscfg.Config) vopscfg.Config {
 	return cfg
 }
 
+// restoreRedacted copies real secret values from src into dst wherever dst holds
+// the "[REDACTED]" sentinel. The raw TOML editor round-trips the redacted
+// snapshot produced by redactVopsConfig, so saving it back must not clobber the
+// secrets that were never shown to the client.
+func restoreRedacted(dst, src *vopscfg.Config) {
+	const sentinel = "[REDACTED]"
+	if dst.VOps.Intel.Keys.AbuseIPDB == sentinel {
+		dst.VOps.Intel.Keys.AbuseIPDB = src.VOps.Intel.Keys.AbuseIPDB
+	}
+	if dst.VOps.Intel.Keys.VirusTotal == sentinel {
+		dst.VOps.Intel.Keys.VirusTotal = src.VOps.Intel.Keys.VirusTotal
+	}
+	if dst.VOps.Intel.Keys.Shodan == sentinel {
+		dst.VOps.Intel.Keys.Shodan = src.VOps.Intel.Keys.Shodan
+	}
+	if dst.VOps.Auth.PasswordHash == sentinel {
+		dst.VOps.Auth.PasswordHash = src.VOps.Auth.PasswordHash
+	}
+}
+
 // buildFleetTOML synthesises a TOML string in the format FleetSSHPanel's
 // parseTOML expects: [ssh], [poll], [defaults] sections.
 func buildFleetTOML(cfg vopscfg.Config) string {
@@ -748,6 +768,7 @@ func (s *Server) saveVopsSection(raw any) error {
 		if err := toml.Unmarshal([]byte(p), &overlay); err != nil {
 			return fmt.Errorf("parse vops TOML: %w", err)
 		}
+		restoreRedacted(&overlay, &cfg)
 		cfg = overlay
 	}
 	data, err := toml.Marshal(cfg)
