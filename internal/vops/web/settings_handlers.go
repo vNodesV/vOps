@@ -333,6 +333,9 @@ func redactVopsConfig(cfg vopscfg.Config) vopscfg.Config {
 	if cfg.VOps.Auth.PasswordHash != "" {
 		cfg.VOps.Auth.PasswordHash = "[REDACTED]"
 	}
+	if cfg.VOps.Auth.APIKey != "" {
+		cfg.VOps.Auth.APIKey = "[REDACTED]"
+	}
 	return cfg
 }
 
@@ -353,6 +356,9 @@ func restoreRedacted(dst, src *vopscfg.Config) {
 	}
 	if dst.VOps.Auth.PasswordHash == sentinel {
 		dst.VOps.Auth.PasswordHash = src.VOps.Auth.PasswordHash
+	}
+	if dst.VOps.Auth.APIKey == sentinel {
+		dst.VOps.Auth.APIKey = src.VOps.Auth.APIKey
 	}
 }
 

@@ -176,6 +176,13 @@ func (h *Handlers) HandleDelete(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"ok": "removed"})
 }
 
+// stripAPIKeyRedirect removes the X-API-Key header from redirect requests so the
+// instance API key is never forwarded to a host other than the configured URL.
+func stripAPIKeyRedirect(req *http.Request, via []*http.Request) error {
+	req.Header.Del("X-API-Key")
+	return nil
+}
+
 // HandlePing attempts an HTTP health check against the instance URL and updates
 // its status in the DB.  Returns the updated status.
 func (h *Handlers) HandlePing(w http.ResponseWriter, r *http.Request) {
@@ -189,7 +196,7 @@ func (h *Handlers) HandlePing(w http.ResponseWriter, r *http.Request) {
 	apiKey, _ = decryptAPIKey(h.key, apiKey)
 
 	status := "online"
-	client := &http.Client{Timeout: 5 * time.Second}
+	client := &http.Client{Timeout: 5 * time.Second, CheckRedirect: stripAPIKeyRedirect}
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, url+"/healthz", nil)
 	if err == nil && apiKey != "" {
 		req.Header.Set("X-API-Key", apiKey)
@@ -256,7 +263,7 @@ func (h *Handlers) HandlePingAll(w http.ResponseWriter, r *http.Request) {
 		go func() {
 			defer func() { done <- struct{}{} }()
 			status := "online"
-			client := &http.Client{Timeout: 5 * time.Second}
+			client := &http.Client{Timeout: 5 * time.Second, CheckRedirect: stripAPIKeyRedirect}
 			req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, inst.url+"/healthz", nil)
 			if err == nil && inst.apiKey != "" {
 				req.Header.Set("X-API-Key", inst.apiKey)

@@ -204,6 +204,11 @@ type AuthConfig struct {
 	// PasswordHash is a legacy bcrypt hash used when AllowedGroups is empty.
 	// Deprecated: configure allowed_groups for PAM-based multi-user auth.
 	PasswordHash string `toml:"password_hash"`
+
+	// APIKey is an optional machine-to-machine key for programmatic access
+	// (e.g. vProx log ingest). Requests presenting it via the X-API-Key header
+	// are authenticated without a browser session. Empty disables API-key auth.
+	APIKey string `toml:"api_key"`
 }
 
 // ServerConfig holds HTTP server timeout parameters.

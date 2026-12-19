@@ -416,7 +416,7 @@ func (s *Server) Start(ctx context.Context) error {
 	backup.OnBackupEvent = metrics.RecordBackupEvent
 
 	mux.HandleFunc("/websocket", ws.HandleWS(ws.Deps{
-		ClientIP:          clientIP,
+		ClientIP:          s.clientIP,
 		LogRequestSummary: s.logRequestSummary,
 		BackendWSParams: func(host string) (string, time.Duration, time.Duration, bool) {
 			host = normalizeHost(host)
@@ -1103,21 +1103,47 @@ func (s *Server) bannerPath(chain, routePrefix string) string {
 
 // --------------------- LOGGING ---------------------
 
-func clientIP(r *http.Request) string {
-	if v := strings.TrimSpace(r.Header.Get("CF-Connecting-IP")); v != "" {
-		if ip := sanitizeIP(v); ip != "" {
-			return ip
+func (s *Server) clientIP(r *http.Request) string {
+	if s.proxyTrusted(r) {
+		if v := strings.TrimSpace(r.Header.Get("CF-Connecting-IP")); v != "" {
+			if ip := sanitizeIP(v); ip != "" {
+				return ip
+			}
 		}
-	}
-	if v := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); v != "" {
-		if ip := sanitizeIP(strings.TrimSpace(strings.Split(v, ",")[0])); ip != "" {
-			return ip
+		if v := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); v != "" {
+			if ip := sanitizeIP(strings.TrimSpace(strings.Split(v, ",")[0])); ip != "" {
+				return ip
+			}
 		}
 	}
 	if h, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
 		return h
 	}
 	return r.RemoteAddr
+}
+
+// proxyTrusted reports whether the direct peer (RemoteAddr) is within the
+// configured trusted_proxies CIDRs, in which case CF-Connecting-IP and
+// X-Forwarded-For may be trusted for client attribution. An empty list
+// preserves legacy behavior (all proxy headers trusted).
+func (s *Server) proxyTrusted(r *http.Request) bool {
+	if len(s.defaultPorts.TrustedProxies) == 0 {
+		return true
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return false
+	}
+	for _, cidr := range s.defaultPorts.TrustedProxies {
+		if _, network, cidrErr := net.ParseCIDR(cidr); cidrErr == nil && network.Contains(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 func sanitizeIP(s string) string {
@@ -1128,7 +1154,7 @@ func sanitizeIP(s string) string {
 }
 
 func (s *Server) logRequestSummary(r *http.Request, proxied bool, route string, host string, start time.Time, statusCode int) {
-	src := clientIP(r)
+	src := s.clientIP(r)
 	hostNorm := normalizeHost(host)
 	srcQty := counter.Increment(src)
 	durMS := time.Since(start).Milliseconds()
@@ -1136,7 +1162,7 @@ func (s *Server) logRequestSummary(r *http.Request, proxied bool, route string, 
 	ua := r.Header.Get("User-Agent")
 	country := strings.TrimSpace(r.Header.Get("CF-IPCountry"))
 	if country == "" {
-		country = geo.Country(clientIP(r))
+		country = geo.Country(s.clientIP(r))
 	}
 	if country == "" {
 		country = "--"
@@ -1410,7 +1436,7 @@ func (s *Server) handler(w http.ResponseWriter, r *http.Request) {
 	}
 	req.Header.Set("X-Forwarded-Host", host)
 	if xf := req.Header.Get("X-Forwarded-For"); xf == "" {
-		req.Header.Set("X-Forwarded-For", clientIP(r))
+		req.Header.Set("X-Forwarded-For", s.clientIP(r))
 	}
 
 	resp, err := httpClient.Do(req)

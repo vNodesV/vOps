@@ -1030,6 +1030,8 @@ func init() {
 	for _, cidr := range []string{
 		"127.0.0.0/8",    // loopback
 		"::1/128",        // IPv6 loopback
+		"0.0.0.0/8",      // unspecified IPv4 (all interfaces)
+		"::/128",         // unspecified IPv6
 		"10.0.0.0/8",     // RFC1918
 		"172.16.0.0/12",  // RFC1918
 		"192.168.0.0/16", // RFC1918
@@ -1104,10 +1106,9 @@ func (s *Server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 	// Only trust X-Real-IP when the TCP connection is from a trusted proxy on
 	// localhost; otherwise an unauthenticated caller can forge the header to
 	// bypass brute-force lockout.
-	rawAddr := r.RemoteAddr
-	tcpIP := rawAddr
-	if i := strings.LastIndex(rawAddr, ":"); i >= 0 {
-		tcpIP = rawAddr[:i]
+	tcpIP := r.RemoteAddr
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		tcpIP = host
 	}
 	clientIP := tcpIP
 	if tcpIP == "127.0.0.1" || tcpIP == "::1" {

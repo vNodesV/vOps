@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"embed"
 	"encoding/hex"
 	"encoding/json"
@@ -253,9 +254,9 @@ func New(d *db.DB, enricher *intel.Enricher, ingester *ingest.Ingester, cfg conf
 	mux.Handle("POST /settings/api/gen-ssh-key", s.requireSession(http.HandlerFunc(s.handleAPIGenSSHKey)))
 
 	// API routes — session-protected.
-	mux.Handle("POST /api/v1/ingest", s.requireSession(http.HandlerFunc(s.handleAPIIngest)))
-	mux.Handle("GET /api/v1/ingest/stats", s.requireSession(http.HandlerFunc(s.handleAPIArchiveStats)))
-	mux.Handle("POST /api/v1/ingest/backup", s.requireSession(http.HandlerFunc(s.handleAPIBackupAndIngest)))
+	mux.Handle("POST /api/v1/ingest", s.requireIngestAuth(http.HandlerFunc(s.handleAPIIngest)))
+	mux.Handle("GET /api/v1/ingest/stats", s.requireIngestAuth(http.HandlerFunc(s.handleAPIArchiveStats)))
+	mux.Handle("POST /api/v1/ingest/backup", s.requireIngestAuth(http.HandlerFunc(s.handleAPIBackupAndIngest)))
 	mux.Handle("GET /api/v1/accounts", s.requireSession(http.HandlerFunc(s.handleAPIAccountList)))
 	mux.Handle("GET /api/v1/accounts/{ip}", s.requireSession(http.HandlerFunc(s.handleAPIAccountDetail)))
 	mux.Handle("POST /api/v1/enrich/{ip}", s.requireSession(http.HandlerFunc(s.handleAPIEnrich)))
@@ -581,6 +582,10 @@ func (s *Server) requireSession(next http.Handler) http.Handler {
 		}
 		cookie, err := r.Cookie("vops_session")
 		if err != nil || !s.validSession(cookie.Value) {
+			if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/settings/api/") {
+				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+				return
+			}
 			http.Redirect(w, r, s.cfg.VOps.BasePath+"/login", http.StatusFound)
 			return
 		}
@@ -595,6 +600,31 @@ func (s *Server) requireSession(next http.Handler) http.Handler {
 		ctx := context.WithValue(r.Context(), ctxkeys.Actor, username)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+// requireIngestAuth allows either a valid session OR a matching X-API-Key header.
+// This is the machine-to-machine path: vProx (or a script) can POST logs to
+// /api/v1/ingest without a browser session by presenting the configured
+// [vops.auth] api_key. If no API key is configured, falls back to session auth.
+func (s *Server) requireIngestAuth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if key := strings.TrimSpace(r.Header.Get("X-API-Key")); key != "" && s.validAPIKey(key) {
+			ctx := context.WithValue(r.Context(), ctxkeys.Actor, "api")
+			next.ServeHTTP(w, r.WithContext(ctx))
+			return
+		}
+		s.requireSession(next).ServeHTTP(w, r)
+	})
+}
+
+// validAPIKey reports whether key matches the configured [vops.auth] api_key
+// using a constant-time comparison. A configured empty key disables API-key auth.
+func (s *Server) validAPIKey(key string) bool {
+	cfgKey := s.cfg.VOps.Auth.APIKey
+	if cfgKey == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(key), []byte(cfgKey)) == 1
 }
 
 // newSession creates a new opaque session token (32 bytes of entropy) with 24h TTL for username.
