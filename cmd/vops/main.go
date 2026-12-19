@@ -314,6 +314,9 @@ func run() int {
 
 func resolveHome(flagVal string) string {
 	if flagVal != "" {
+		// Propagate an explicit --home to every FindHome() consumer (config
+		// backfills, web server home, secret dir) so the flag is honoured end-to-end.
+		_ = os.Setenv("VOPS_HOME", flagVal)
 		return flagVal
 	}
 	return config.FindHome()

@@ -27,9 +27,12 @@ var (
 	buildDate = "unknown"
 )
 
-// resolveVProxHome returns VPROX_HOME or ~/.vOps.
+// resolveVProxHome returns VPROX_HOME, VOPS_HOME, or ~/.vOps.
 func resolveVProxHome() string {
 	if v := strings.TrimSpace(os.Getenv("VPROX_HOME")); v != "" {
+		return v
+	}
+	if v := strings.TrimSpace(os.Getenv("VOPS_HOME")); v != "" {
 		return v
 	}
 	if h, err := os.UserHomeDir(); err == nil && h != "" {

@@ -29,13 +29,10 @@ import (
 	vopscfg "github.com/vNodesV/vOps/internal/vops/config"
 )
 
-// vopsSecretDir returns the path to ~/.vprox/secret and ensures it exists (0700).
+// vopsSecretDir returns the path to $VOPS_HOME/secret (default ~/.vOps/secret)
+// and ensures it exists (0700).
 func vopsSecretDir() (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	dir := filepath.Join(home, ".vOps", "secret")
+	dir := filepath.Join(vopscfg.FindHome(), "secret")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return "", err
 	}
@@ -374,9 +371,13 @@ func buildFleetTOML(cfg vopscfg.Config) string {
 	if poll == 0 {
 		poll = 60
 	}
+	timeout := d.SSHTimeoutSec
+	if timeout == 0 {
+		timeout = 15
+	}
 	return fmt.Sprintf(
-		"[ssh]\nuser = %q\nkey_path = %q\nknown_hosts_path = %q\nport = %d\ntimeout_sec = 15\n\n[poll]\ninterval_sec = %d\n\n[defaults]\ndatacenter = \"\"\n",
-		d.User, d.KeyPath, d.KnownHostsPath, port, poll,
+		"[ssh]\nuser = %q\nkey_path = %q\nknown_hosts_path = %q\nport = %d\ntimeout_sec = %d\n\n[poll]\ninterval_sec = %d\n\n[defaults]\ndatacenter = %q\n",
+		d.User, d.KeyPath, d.KnownHostsPath, port, timeout, poll, d.Datacenter,
 	)
 }
 
@@ -402,6 +403,7 @@ func (s *Server) readBackupTOML() string {
 func (s *Server) readPortsTOML() string {
 	vh := s.vproxHome()
 	paths := []string{
+		filepath.Join(vh, "config", "chains", "services.toml"),
 		filepath.Join(vh, "config", "chains", "ports.toml"),
 		filepath.Join(vh, "config", "ports.toml"),
 	}
@@ -809,6 +811,12 @@ func (s *Server) saveFleetSection(raw any) error {
 		if v, ok := mapInt(p, "ssh_port"); ok {
 			cfg.VOps.Auth.SSHPort = v
 		}
+		if v, ok := mapInt(p, "ssh_timeout_sec"); ok {
+			cfg.VOps.Push.Defaults.SSHTimeoutSec = v
+		}
+		if v, ok := mapStr(p, "datacenter"); ok {
+			cfg.VOps.Push.Defaults.Datacenter = v
+		}
 	}
 	data, err := toml.Marshal(cfg)
 	if err != nil {
@@ -864,11 +872,19 @@ func (s *Server) saveBackupSection(raw any) error {
 
 func (s *Server) savePortsSection(raw any) error {
 	vh := s.vproxHome()
-	// Prefer legacy config/ports.toml if it already exists.
-	path := filepath.Join(vh, "config", "chains", "ports.toml")
-	legacyPath := filepath.Join(vh, "config", "ports.toml")
-	if _, err := os.Stat(legacyPath); err == nil {
-		path = legacyPath
+	// Mirror vProx's ports load order: config/chains/services.toml →
+	// config/chains/ports.toml → config/ports.toml. Write to the first file
+	// that already exists so the save actually takes effect.
+	path := filepath.Join(vh, "config", "chains", "services.toml")
+	for _, candidate := range []string{
+		filepath.Join(vh, "config", "chains", "services.toml"),
+		filepath.Join(vh, "config", "chains", "ports.toml"),
+		filepath.Join(vh, "config", "ports.toml"),
+	} {
+		if _, err := os.Stat(candidate); err == nil {
+			path = candidate
+			break
+		}
 	}
 	var ports proxycfg.Ports
 	if b, err := os.ReadFile(path); err == nil {
@@ -908,14 +924,18 @@ func (s *Server) savePortsSection(raw any) error {
 // proxySettingsFile mirrors the vprox proxySettings struct for TOML marshaling.
 type proxySettingsFile struct {
 	RateLimit struct {
-		RPS   float64 `toml:"rps"`
-		Burst int     `toml:"burst"`
+		RPS                   float64  `toml:"rps"`
+		Burst                 int      `toml:"burst"`
+		BypassIPs             []string `toml:"bypass_ips"`
+		RefererBypassPrefixes []string `toml:"referer_bypass_prefixes"`
 	} `toml:"rate_limit"`
 	AutoQuarantine struct {
-		Enabled   *bool `toml:"enabled"`
-		Threshold int   `toml:"threshold"`
-		WindowSec int   `toml:"window_sec"`
-		TTLSec    int   `toml:"ttl_sec"`
+		Enabled      *bool   `toml:"enabled"`
+		Threshold    int     `toml:"threshold"`
+		WindowSec    int     `toml:"window_sec"`
+		PenaltyRPS   float64 `toml:"penalty_rps"`
+		PenaltyBurst int     `toml:"penalty_burst"`
+		TTLSec       int     `toml:"ttl_sec"`
 	} `toml:"auto_quarantine"`
 	Debug struct {
 		Enabled bool `toml:"enabled"`
@@ -1050,13 +1070,24 @@ func (s *Server) saveInfraSection(raw any) error {
 		if err := json.Unmarshal([]byte(vmsJSON), &jvms); err != nil {
 			return fmt.Errorf("parse vms_json: %w", err)
 		}
+		// Index existing VMs so fields the form doesn't surface (rpc_url,
+		// rest_url, chain_id, network_type, dashboard_name, explorer, valoper)
+		// survive a save round-trip.
+		existingByName := make(map[string]fleetcfg.VM, len(schema.VMs))
+		existingByHost := make(map[string]fleetcfg.VM, len(schema.VMs))
+		for _, v := range schema.VMs {
+			existingByName[v.Name] = v
+			if v.Host != "" {
+				existingByHost[v.Host] = v
+			}
+		}
 		vms := make([]fleetcfg.VM, 0, len(jvms))
 		for _, jv := range jvms {
 			port := jv.Port
 			if port == 0 {
 				port = 22
 			}
-			vms = append(vms, fleetcfg.VM{
+			vm := fleetcfg.VM{
 				Name:          jv.Name,
 				Host:          jv.Host,
 				HostRef:       jv.HostRef,
@@ -1070,7 +1101,21 @@ func (s *Server) saveInfraSection(raw any) error {
 				ChainName:     jv.ChainName,
 				Ping:          fleetcfg.VMPing{Country: jv.PingCountry, Provider: jv.PingProvider},
 				ProxyJumpHost: jv.ProxyJumpHost,
-			})
+			}
+			prev, ok := existingByName[jv.Name]
+			if !ok && jv.Host != "" {
+				prev, ok = existingByHost[jv.Host]
+			}
+			if ok {
+				vm.RPCURL = prev.RPCURL
+				vm.RESTURL = prev.RESTURL
+				vm.ChainID = prev.ChainID
+				vm.NetworkType = prev.NetworkType
+				vm.DashboardName = prev.DashboardName
+				vm.Explorer = prev.Explorer
+				vm.Valoper = prev.Valoper
+			}
+			vms = append(vms, vm)
 		}
 		schema.VMs = vms
 	}

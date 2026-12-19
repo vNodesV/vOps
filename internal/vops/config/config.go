@@ -156,6 +156,11 @@ type FleetDefaults struct {
 	// KnownHostsPath is the path to the SSH known_hosts file used to verify
 	// fleet VM host keys. When empty, host key verification is skipped with a warning.
 	KnownHostsPath string `toml:"known_hosts_path"`
+	// SSHTimeoutSec is the SSH connection timeout (seconds) for fleet dials.
+	// Default: 15.
+	SSHTimeoutSec int `toml:"ssh_timeout_sec"`
+	// Datacenter is the default datacenter label applied to newly registered VMs.
+	Datacenter string `toml:"datacenter"`
 }
 
 // FleetConfig configures the integrated fleet validator deployment module.

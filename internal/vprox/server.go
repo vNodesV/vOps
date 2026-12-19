@@ -156,15 +156,19 @@ func New(cfg Config) *Server {
 	}
 }
 
-// resolveVProxHome returns VPROX_HOME or ~/.vProx.
+// resolveVProxHome returns VPROX_HOME, VOPS_HOME, or ~/.vOps (matching the
+// vOps home so both binaries share one home directory).
 func resolveVProxHome() string {
 	if v := strings.TrimSpace(os.Getenv("VPROX_HOME")); v != "" {
 		return v
 	}
-	if h, err := os.UserHomeDir(); err == nil && h != "" {
-		return filepath.Join(h, ".vProx")
+	if v := strings.TrimSpace(os.Getenv("VOPS_HOME")); v != "" {
+		return v
 	}
-	return ".vProx"
+	if h, err := os.UserHomeDir(); err == nil && h != "" {
+		return filepath.Join(h, ".vOps")
+	}
+	return ".vOps"
 }
 
 // Start initialises state, loads config files, and serves until ctx is cancelled.
