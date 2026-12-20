@@ -15,8 +15,10 @@ package web
 
 import (
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
 	"net/http"
+	"strings"
 )
 
 const (
@@ -33,14 +35,20 @@ func newCSRFToken() (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
+// isSecureRequest reports whether the request arrived over HTTPS, either
+// directly (TLS) or via a trusted TLS-terminating reverse proxy.
+func isSecureRequest(r *http.Request) bool {
+	return r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+}
+
 // setCSRFCookie writes the csrf_token cookie.  HttpOnly is intentionally false
 // so the SPA JS can read the value for the double-submit header.
-func setCSRFCookie(w http.ResponseWriter, token string) {
+func setCSRFCookie(w http.ResponseWriter, r *http.Request, token string) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     csrfCookieName,
 		Value:    token,
 		Path:     "/",
-		Secure:   true,
+		Secure:   isSecureRequest(r),
 		SameSite: http.SameSiteStrictMode,
 		HttpOnly: false,
 		MaxAge:   86400, // 24 h — matches session TTL
@@ -48,12 +56,12 @@ func setCSRFCookie(w http.ResponseWriter, token string) {
 }
 
 // clearCSRFCookie deletes the csrf_token cookie on logout.
-func clearCSRFCookie(w http.ResponseWriter) {
+func clearCSRFCookie(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     csrfCookieName,
 		Value:    "",
 		Path:     "/",
-		Secure:   true,
+		Secure:   isSecureRequest(r),
 		SameSite: http.SameSiteStrictMode,
 		HttpOnly: false,
 		MaxAge:   -1,
@@ -78,7 +86,7 @@ func withCSRF(next http.Handler, basePath string) http.Handler {
 			// Back-compat: seed the cookie for pre-existing sessions.
 			if _, err := r.Cookie(csrfCookieName); err != nil {
 				if tok, err := newCSRFToken(); err == nil {
-					setCSRFCookie(w, tok)
+					setCSRFCookie(w, r, tok)
 				}
 			}
 			next.ServeHTTP(w, r)
@@ -96,7 +104,7 @@ func withCSRF(next http.Handler, basePath string) http.Handler {
 			http.Error(w, "forbidden: missing csrf token", http.StatusForbidden)
 			return
 		}
-		if r.Header.Get(csrfHeaderName) != cookie.Value {
+		if subtle.ConstantTimeCompare([]byte(r.Header.Get(csrfHeaderName)), []byte(cookie.Value)) != 1 {
 			http.Error(w, "forbidden: csrf token mismatch", http.StatusForbidden)
 			return
 		}

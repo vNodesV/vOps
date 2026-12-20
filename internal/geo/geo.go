@@ -109,8 +109,12 @@ func initDB() {
 	}
 	if vopsHome != "" {
 		ip2lPaths = append([]string{filepath.Join(vopsHome, "data", "geolocation", "ip2location.mmdb")}, ip2lPaths...)
+		geoCountryPaths = append([]string{filepath.Join(vopsHome, "data", "geolocation", "GeoLite2-Country.mmdb")}, geoCountryPaths...)
+		geoASNPaths = append([]string{filepath.Join(vopsHome, "data", "geolocation", "GeoLite2-ASN.mmdb")}, geoASNPaths...)
 	} else if home := os.Getenv("HOME"); home != "" {
 		ip2lPaths = append([]string{filepath.Join(home, ".vOps", "data", "geolocation", "ip2location.mmdb")}, ip2lPaths...)
+		geoCountryPaths = append([]string{filepath.Join(home, ".vOps", "data", "geolocation", "GeoLite2-Country.mmdb")}, geoCountryPaths...)
+		geoASNPaths = append([]string{filepath.Join(home, ".vOps", "data", "geolocation", "GeoLite2-ASN.mmdb")}, geoASNPaths...)
 	}
 
 	// 1) IP2Location MMDB

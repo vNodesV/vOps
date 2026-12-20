@@ -204,7 +204,9 @@ func (s *Server) handleAPIEnrich(w http.ResponseWriter, r *http.Request) {
 	// Keepalive: send an SSE comment every 15s so Apache's idle-connection
 	// timer never fires during slow provider lookups.
 	kaDone := make(chan struct{})
+	kaExited := make(chan struct{})
 	go func() {
+		defer close(kaExited)
 		t := time.NewTicker(15 * time.Second)
 		defer t.Stop()
 		for {
@@ -219,7 +221,10 @@ func (s *Server) handleAPIEnrich(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}()
-	defer close(kaDone)
+	defer func() {
+		close(kaDone)
+		<-kaExited
+	}()
 
 	emit := func(p intel.EnrichProgress) {
 		data, _ := json.Marshal(p)
@@ -273,7 +278,9 @@ func (s *Server) handleAPIosint(w http.ResponseWriter, r *http.Request) {
 	// Keepalive: send an SSE comment every 15s so Apache's idle-connection
 	// timer never fires during the port-probe phase.
 	kaDone := make(chan struct{})
+	kaExited := make(chan struct{})
 	go func() {
+		defer close(kaExited)
 		t := time.NewTicker(15 * time.Second)
 		defer t.Stop()
 		for {
@@ -288,7 +295,10 @@ func (s *Server) handleAPIosint(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}()
-	defer close(kaDone)
+	defer func() {
+		close(kaDone)
+		<-kaExited
+	}()
 
 	emit := func(p intel.EnrichProgress) {
 		data, _ := json.Marshal(p)
@@ -346,7 +356,9 @@ func (s *Server) handleAPIInvestigate(w http.ResponseWriter, r *http.Request) {
 	// OSINTStream (or during slow port-probe phases). SSE comments are
 	// ignored by browsers and the ReadableStream client.
 	kaDone := make(chan struct{})
+	kaExited := make(chan struct{})
 	go func() {
+		defer close(kaExited)
 		t := time.NewTicker(15 * time.Second)
 		defer t.Stop()
 		for {
@@ -361,7 +373,10 @@ func (s *Server) handleAPIInvestigate(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}()
-	defer close(kaDone)
+	defer func() {
+		close(kaDone)
+		<-kaExited
+	}()
 
 	emitPhase := func(phase string) func(intel.EnrichProgress) {
 		return func(p intel.EnrichProgress) {
@@ -1173,11 +1188,11 @@ func (s *Server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 		Value:    token,
 		Path:     "/",
 		HttpOnly: true,
-		Secure:   true,
+		Secure:   isSecureRequest(r),
 		SameSite: http.SameSiteStrictMode,
 		MaxAge:   86400, // 24h
 	})
-	setCSRFCookie(w, csrfTok)
+	setCSRFCookie(w, r, csrfTok)
 	http.Redirect(w, r, s.cfg.VOps.BasePath+"/", http.StatusFound)
 }
 
@@ -1191,10 +1206,10 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		Value:    "",
 		Path:     "/",
 		HttpOnly: true,
-		Secure:   true,
+		Secure:   isSecureRequest(r),
 		SameSite: http.SameSiteStrictMode,
 		MaxAge:   -1,
 	})
-	clearCSRFCookie(w)
+	clearCSRFCookie(w, r)
 	http.Redirect(w, r, s.cfg.VOps.BasePath+"/login", http.StatusFound)
 }

@@ -136,6 +136,7 @@ export interface HostInventory {
 /** VM discovered via `virsh list --all` on the hypervisor host. */
 export interface VirshVM {
   name: string;
+  host_ref?: string;
   datacenter: string;
   lan_ip?: string;
   state: string;

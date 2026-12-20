@@ -974,8 +974,8 @@ type rewriteRegexes struct {
 	restIP, restHost *regexp.Regexp
 }
 
-func (s *Server) getRewriteRegexes(internalIP, baseHost string) *rewriteRegexes {
-	key := internalIP + "|" + baseHost
+func (s *Server) getRewriteRegexes(internalIP, baseHost string, rpcPort, restPort int) *rewriteRegexes {
+	key := fmt.Sprintf("%s|%s|%d|%d", internalIP, baseHost, rpcPort, restPort)
 	s.rewriteCacheMu.RLock()
 	if r, ok := s.rewriteCache[key]; ok {
 		s.rewriteCacheMu.RUnlock()
@@ -984,10 +984,10 @@ func (s *Server) getRewriteRegexes(internalIP, baseHost string) *rewriteRegexes 
 	s.rewriteCacheMu.RUnlock()
 
 	r := &rewriteRegexes{
-		rpcIP:    regexp.MustCompile(`(?i)(https?:)?//` + regexp.QuoteMeta(internalIP) + `:26657/?`),
-		rpcHost:  regexp.MustCompile(`(?i)(https?:)?//` + regexp.QuoteMeta(baseHost) + `:26657/?`),
-		restIP:   regexp.MustCompile(`(?i)(https?:)?//` + regexp.QuoteMeta(internalIP) + `:1317/?`),
-		restHost: regexp.MustCompile(`(?i)(https?:)?//` + regexp.QuoteMeta(baseHost) + `:1317/?`),
+		rpcIP:    regexp.MustCompile(fmt.Sprintf(`(?i)(https?:)?//%s:%d/?`, regexp.QuoteMeta(internalIP), rpcPort)),
+		rpcHost:  regexp.MustCompile(fmt.Sprintf(`(?i)(https?:)?//%s:%d/?`, regexp.QuoteMeta(baseHost), rpcPort)),
+		restIP:   regexp.MustCompile(fmt.Sprintf(`(?i)(https?:)?//%s:%d/?`, regexp.QuoteMeta(internalIP), restPort)),
+		restHost: regexp.MustCompile(fmt.Sprintf(`(?i)(https?:)?//%s:%d/?`, regexp.QuoteMeta(baseHost), restPort)),
 	}
 	s.rewriteCacheMu.Lock()
 	s.rewriteCache[key] = r
@@ -995,8 +995,8 @@ func (s *Server) getRewriteRegexes(internalIP, baseHost string) *rewriteRegexes 
 	return r
 }
 
-func (s *Server) rewriteLinks(html, routePrefix, internalIP, baseHost, absoluteHost, maskRPC string, rpcVHost bool) string {
-	re := s.getRewriteRegexes(internalIP, baseHost)
+func (s *Server) rewriteLinks(html, routePrefix, internalIP, baseHost, absoluteHost, maskRPC string, rpcVHost bool, rpcPort, restPort int) string {
+	re := s.getRewriteRegexes(internalIP, baseHost, rpcPort, restPort)
 	switch routePrefix {
 	case rpcPrefix:
 		mask := strings.TrimSpace(maskRPC)
@@ -1508,7 +1508,7 @@ func (s *Server) handler(w http.ResponseWriter, r *http.Request) {
 
 	rawHTML, _ := io.ReadAll(io.LimitReader(reader, 10<<20))
 	html := string(rawHTML)
-	html = s.rewriteLinks(html, routePrefix, chain.IP, chain.Host, absoluteHost, chain.Features.MaskRPC, isRPCvhost)
+	html = s.rewriteLinks(html, routePrefix, chain.IP, chain.Host, absoluteHost, chain.Features.MaskRPC, isRPCvhost, eff.RPC, eff.REST)
 
 	if injectHTML {
 		if strings.TrimSpace(bannerHTML) != "" {

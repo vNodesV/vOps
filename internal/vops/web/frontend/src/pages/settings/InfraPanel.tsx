@@ -35,8 +35,8 @@ export function FleetScanPanel() {
   });
 
   const registerMut = useMutation({
-    mutationFn: ({ name, lan_ip, datacenter }: { name: string; lan_ip: string; datacenter: string }) =>
-      registerDiscoveredVM(name, lan_ip, datacenter),
+    mutationFn: ({ name, lan_ip, datacenter, host_ref }: { name: string; lan_ip: string; datacenter: string; host_ref: string }) =>
+      registerDiscoveredVM(name, lan_ip, datacenter, host_ref),
   });
 
   const [registered, setRegistered] = useState<Set<string>>(new Set());
@@ -225,6 +225,7 @@ export function FleetScanPanel() {
                       name: vm.name,
                       lan_ip: vm.lan_ip ?? '',
                       datacenter: vm.datacenter,
+                      host_ref: vm.host_ref ?? '',
                     });
                     setRegistered((prev) => new Set(prev).add(vm.name));
                   } catch { /* individual errors shown per-row */ }
@@ -301,6 +302,7 @@ export function FleetScanPanel() {
                                   name: vm.name,
                                   lan_ip: vm.lan_ip ?? '',
                                   datacenter: vm.datacenter,
+                                  host_ref: vm.host_ref ?? '',
                                 });
                                 setRegistered((prev) => new Set(prev).add(vm.name));
                               } catch { /* ignore */ }

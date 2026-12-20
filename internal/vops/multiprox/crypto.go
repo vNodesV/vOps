@@ -7,7 +7,6 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
-	"log"
 	"os"
 	"path/filepath"
 )
@@ -66,9 +65,9 @@ func decryptAPIKey(key [32]byte, ciphertext string) (string, error) {
 	plain, err := gcm.Open(nil, nonce, ct, nil)
 	if err != nil {
 		// Decryption failed — ciphertext may be from a different key or corrupted.
-		// Log a warning and return the raw ciphertext as a legacy-plaintext fallback.
-		log.Printf("WRN multiprox/crypto: GCM decryption failed, falling back to plaintext: %v", err)
-		return ciphertext, nil
+		// Return an error so callers skip sending a garbage key rather than
+		// forwarding the raw ciphertext as if it were the plaintext API key.
+		return "", fmt.Errorf("multiprox/crypto: decrypt: %w", err)
 	}
 	return string(plain), nil
 }

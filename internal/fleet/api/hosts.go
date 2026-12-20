@@ -10,6 +10,7 @@ import (
 	"time"
 
 	fleetssh "github.com/vNodesV/vOps/internal/fleet/ssh"
+	"github.com/vNodesV/vOps/internal/logging"
 	opsdb "github.com/vNodesV/vOps/internal/vops/db"
 )
 
@@ -298,11 +299,37 @@ func (h *Handlers) HandleHostUpgrade(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Clear any server write deadline so the long-lived stream is not cut.
+	rc := http.NewResponseController(w)
+	_ = rc.SetWriteDeadline(time.Time{})
+
+	var wMu sync.Mutex
 	sendEvent := func(step, msg string) {
 		b, _ := json.Marshal(map[string]string{"step": step, "msg": msg})
+		wMu.Lock()
 		fmt.Fprintf(w, "data: %s\n\n", b)
 		flusher.Flush()
+		wMu.Unlock()
 	}
+
+	// Keepalive so proxies (Apache) don't close an idle stream during long apt runs.
+	kaDone := make(chan struct{})
+	go func() {
+		t := time.NewTicker(15 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-kaDone:
+				return
+			case <-t.C:
+				wMu.Lock()
+				fmt.Fprintf(w, ": ping\n\n")
+				flusher.Flush()
+				wMu.Unlock()
+			}
+		}
+	}()
+	defer close(kaDone)
 
 	dialAddr := targetHost.VRackIP
 	if dialAddr == "" {
@@ -318,7 +345,8 @@ func (h *Handlers) HandleHostUpgrade(w http.ResponseWriter, r *http.Request) {
 
 	client, err := fleetssh.Dial(dialAddr, port, targetHost.User, targetHost.SSHKeyPath, targetHost.KnownHostsPath)
 	if err != nil {
-		sendEvent("error", fmt.Sprintf("ssh connect failed: %v", err))
+		logging.Print("ERR", "fleet/api", "host upgrade ssh connect failed", logging.F("err", err))
+		sendEvent("error", "ssh connect failed")
 		return
 	}
 	defer client.Close()

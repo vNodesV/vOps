@@ -354,7 +354,7 @@ func (c *Config) Validate() error {
 
 // isValidTheme reports whether the given theme name is recognized.
 func isValidTheme(t string) bool {
-	return t == "vthemedgr" || t == "vthemedbl" || t == "vthemedlite"
+	return t == "vthemedgr" || t == "vthemedbl" || t == "vthemedlite" || t == "axiom"
 }
 
 // FindHome returns the vOps home directory.

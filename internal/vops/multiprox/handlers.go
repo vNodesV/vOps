@@ -193,7 +193,12 @@ func (h *Handlers) HandlePing(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found: " + name})
 		return
 	}
-	apiKey, _ = decryptAPIKey(h.key, apiKey)
+	if dec, err := decryptAPIKey(h.key, apiKey); err != nil {
+		logging.Print("WRN", "multiprox", "decrypt api key failed; skipping", logging.F("err", err))
+		apiKey = ""
+	} else {
+		apiKey = dec
+	}
 
 	status := "online"
 	client := &http.Client{Timeout: 5 * time.Second, CheckRedirect: stripAPIKeyRedirect}
@@ -246,7 +251,12 @@ func (h *Handlers) HandlePingAll(w http.ResponseWriter, r *http.Request) {
 			logging.Print("WRN", "multiprox", "ping-all row scan error", logging.F("err", scanErr))
 			continue
 		}
-		inst.apiKey, _ = decryptAPIKey(h.key, inst.apiKey)
+		if dec, decErr := decryptAPIKey(h.key, inst.apiKey); decErr != nil {
+			logging.Print("WRN", "multiprox", "decrypt api key failed; skipping", logging.F("err", decErr))
+			inst.apiKey = ""
+		} else {
+			inst.apiKey = dec
+		}
 		instances = append(instances, inst)
 	}
 	rows.Close()

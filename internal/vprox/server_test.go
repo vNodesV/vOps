@@ -20,7 +20,7 @@ func TestRewriteLinks_MaskRPCThenAbsoluteLinks_NoDoubledHost(t *testing.T) {
 	// Upstream CometBFT RPC index page emits a protocol-relative self-link.
 	upstream := `<a href="//` + baseHost + `:26657/health">/health</a>`
 
-	got := s.rewriteLinks(upstream, rpcPrefix, internalIP, baseHost, mask /* absoluteHost */, mask, true /* rpcVHost */)
+	got := s.rewriteLinks(upstream, rpcPrefix, internalIP, baseHost, mask /* absoluteHost */, mask, true /* rpcVHost */, 26657, 1317)
 
 	// The mask step already produced a protocol-relative "//mask/health"
 	// link; absolute_links must leave it as-is rather than re-prefixing it

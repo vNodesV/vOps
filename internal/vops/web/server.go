@@ -653,6 +653,7 @@ func (s *Server) validSession(token string) bool {
 	if time.Now().After(expiry) {
 		s.sessionMu.Lock()
 		delete(s.sessions, token)
+		delete(s.sessionUsers, token)
 		s.sessionMu.Unlock()
 		return false
 	}

@@ -120,6 +120,10 @@ type Option func(*IPLimiter)
 //	ts="..." level="ERROR" component="limiter" event="429" reason="429" ip="192.0.2.1" country="US" asn="AS1234" method="GET" path="/rpc" host="api.example.com" rps=25 burst=100 ua="curl/7.64.1"
 func WithLogPath(p string) Option {
 	return func(l *IPLimiter) {
+		if l.logFile != nil {
+			_ = l.logFile.Close()
+			l.logFile = nil
+		}
 		_ = os.MkdirAll(filepath.Dir(p), 0o755)
 		f, err := os.OpenFile(p, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 		if err != nil {

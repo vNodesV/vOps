@@ -144,7 +144,7 @@ func Dial(host string, port int, user, keyPath, knownHostsPath string) (*Client,
 		Timeout:           15 * time.Second,
 	}
 
-	addr := fmt.Sprintf("%s:%d", host, port)
+	addr := net.JoinHostPort(host, strconv.Itoa(port))
 	c, err := ssh.Dial("tcp", addr, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("fleet/ssh: dial %s: %w", addr, err)
@@ -274,7 +274,7 @@ func (c *Client) RunStream(cmd, stdinData string, lineCallback func(line string)
 	go func() {
 		defer close(done)
 		scanner := bufio.NewScanner(pr)
-		scanner.Buffer(make([]byte, 64*1024), 64*1024)
+		scanner.Buffer(make([]byte, 64*1024), 1<<20)
 		for scanner.Scan() {
 			lineCallback(scanner.Text())
 		}

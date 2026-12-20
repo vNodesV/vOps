@@ -176,6 +176,7 @@ func (h *Handlers) HandleVMStatus(w http.ResponseWriter, r *http.Request) {
 // VirshVM is one VM discovered by querying virsh on the hypervisor host.
 type VirshVM struct {
 	Name       string  `json:"name"`
+	HostRef    string  `json:"host_ref,omitempty"`
 	Datacenter string  `json:"datacenter"`
 	LanIP      string  `json:"lan_ip,omitempty"`
 	State      string  `json:"state"`
@@ -329,6 +330,7 @@ func (h *Handlers) HandleHypervisorScan(w http.ResponseWriter, r *http.Request) 
 				mu.Lock()
 				discovered = append(discovered, VirshVM{
 					Name:       host.Name,
+					HostRef:    host.Name,
 					Datacenter: host.Datacenter,
 					State:      "host-unreachable",
 					Error:      fmt.Sprintf("SSH to hypervisor %s: %v", dialAddr, err),
@@ -343,6 +345,7 @@ func (h *Handlers) HandleHypervisorScan(w http.ResponseWriter, r *http.Request) 
 				mu.Lock()
 				discovered = append(discovered, VirshVM{
 					Name:       host.Name,
+					HostRef:    host.Name,
 					Datacenter: host.Datacenter,
 					State:      "virsh-error",
 					Error:      fmt.Sprintf("virsh list: %v", err),
@@ -381,6 +384,7 @@ func (h *Handlers) HandleHypervisorScan(w http.ResponseWriter, r *http.Request) 
 					defer vmWg.Done()
 					dvm := VirshVM{
 						Name:       rv.name,
+						HostRef:    host.Name,
 						Datacenter: host.Datacenter,
 						State:      rv.state,
 					}
@@ -517,6 +521,7 @@ func (h *Handlers) HandleHypervisorScan(w http.ResponseWriter, r *http.Request) 
 // registerVMRequest is the JSON body accepted by HandleRegisterDiscoveredVM.
 type registerVMRequest struct {
 	Name       string `json:"name"`
+	HostRef    string `json:"host_ref"`
 	LanIP      string `json:"lan_ip"`
 	Datacenter string `json:"datacenter"`
 }
@@ -588,7 +593,7 @@ func (h *Handlers) HandleRegisterDiscoveredVM(w http.ResponseWriter, r *http.Req
 	// Build and append the [[vm]] stanza.
 	stanza := fmt.Sprintf(
 		"\n[[vm]]\nname       = %q\nhost_ref   = %q\nhost       = %q\nlan_ip     = %q\ndatacenter = %q\ntype       = \"node\"\n",
-		req.Name, req.Datacenter, req.LanIP, req.LanIP, req.Datacenter,
+		req.Name, req.HostRef, req.LanIP, req.LanIP, req.Datacenter,
 	)
 	f, err := os.OpenFile(targetFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -885,11 +890,37 @@ func (h *Handlers) HandleVMUpgrade(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Clear any server write deadline so the long-lived stream is not cut.
+	rc := http.NewResponseController(w)
+	_ = rc.SetWriteDeadline(time.Time{})
+
+	var wMu sync.Mutex
 	sendEvent := func(step, msg string) {
 		b, _ := json.Marshal(map[string]string{"step": step, "msg": msg})
+		wMu.Lock()
 		fmt.Fprintf(w, "data: %s\n\n", b)
 		flusher.Flush()
+		wMu.Unlock()
 	}
+
+	// Keepalive so proxies (Apache) don't close an idle stream during long apt runs.
+	kaDone := make(chan struct{})
+	go func() {
+		t := time.NewTicker(15 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-kaDone:
+				return
+			case <-t.C:
+				wMu.Lock()
+				fmt.Fprintf(w, ": ping\n\n")
+				flusher.Flush()
+				wMu.Unlock()
+			}
+		}
+	}()
+	defer close(kaDone)
 
 	// Connect (ProxyJump when configured).
 	var err error
@@ -911,7 +942,8 @@ func (h *Handlers) HandleVMUpgrade(w http.ResponseWriter, r *http.Request) {
 		client, err = fleetssh.Dial(vm.Host, vm.Port, vm.User, vm.KeyPath, vm.KnownHostsPath)
 	}
 	if err != nil {
-		sendEvent("error", fmt.Sprintf("ssh connect failed: %v", err))
+		logging.Print("ERR", "fleet/api", "upgrade ssh connect failed", logging.F("err", err))
+		sendEvent("error", "ssh connect failed")
 		return
 	}
 	defer client.Close()

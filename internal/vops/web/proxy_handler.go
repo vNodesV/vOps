@@ -156,6 +156,10 @@ func (s *Server) handleProxyLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Clear any write deadline the server set so the long-lived stream is not cut.
+	rc := http.NewResponseController(w)
+	_ = rc.SetWriteDeadline(time.Time{})
+
 	if s.proxyCtrl == nil {
 		fmt.Fprintf(w, "event: live_not_available\ndata: proxy not configured\n\n")
 		flusher.Flush()
@@ -169,11 +173,16 @@ func (s *Server) handleProxyLogs(w http.ResponseWriter, r *http.Request) {
 		flusher.Flush()
 		return
 	}
-	defer f.Close()
+	defer func() {
+		if f != nil {
+			_ = f.Close()
+		}
+	}()
 
 	// Send last 100 historical lines.
 	var hist []string
 	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 64*1024), 1<<20)
 	for sc.Scan() {
 		hist = append(hist, sc.Text())
 	}
@@ -208,10 +217,11 @@ func (s *Server) handleProxyLogs(w http.ResponseWriter, r *http.Request) {
 			fi, statErr := f.Stat()
 			if statErr != nil || fi.Size() < offset {
 				_ = f.Close()
-				f, err = os.Open(logPath) //nolint:gosec
-				if err != nil {
+				nf, openErr := os.Open(logPath) //nolint:gosec
+				if openErr != nil {
 					continue
 				}
+				f = nf
 				offset = 0
 			}
 
@@ -220,6 +230,7 @@ func (s *Server) handleProxyLogs(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			sc2 := bufio.NewScanner(f)
+			sc2.Buffer(make([]byte, 64*1024), 1<<20)
 			wrote := false
 			for sc2.Scan() {
 				fmt.Fprintf(w, "data: %s\n\n", strings.ReplaceAll(sc2.Text(), "\n", " "))
