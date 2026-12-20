@@ -203,6 +203,7 @@ function AgentInstallModal({ host, domain, onClose }: { host: string; domain: st
   const [phase, setPhase] = useState<'idle' | 'running' | 'done' | 'error'>('idle');
   const bottomRef = useRef<HTMLDivElement>(null);
   const cancelRef = useRef<(() => void) | null>(null);
+  const sawErrorRef = useRef(false);
 
   useEffect(() => () => { cancelRef.current?.(); }, []);
 
@@ -213,6 +214,7 @@ function AgentInstallModal({ host, domain, onClose }: { host: string; domain: st
   const handleInstall = () => {
     setPhase('running');
     setLines([]);
+    sawErrorRef.current = false;
     const url = guestAgentInstallURL(host, domain);
     cancelRef.current = openSSEStream(
       url,
@@ -220,12 +222,17 @@ function AgentInstallModal({ host, domain, onClose }: { host: string; domain: st
       (msg) => {
         try {
           const ev = JSON.parse(msg.data) as { step?: string; msg?: string };
-          setLines(prev => [...prev, ev.msg ?? msg.data]);
+          const text = ev.msg ?? msg.data;
+          if (ev.step === 'error' || ev.step?.endsWith(':error')) {
+            sawErrorRef.current = true;
+            setPhase('error');
+          }
+          setLines(prev => [...prev, text]);
         } catch {
           setLines(prev => [...prev, msg.data]);
         }
       },
-      () => setPhase('done'),
+      () => { if (!sawErrorRef.current) setPhase('done'); },
       (err) => { setLines(prev => [...prev, `Error: ${err.message}`]); setPhase('error'); },
     );
   };

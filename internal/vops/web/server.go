@@ -881,7 +881,17 @@ func buildSPAHandler(distFS fs.FS, basePath string, themeFunc func() string) htt
 		panic("web: dist/index.html missing from embed: " + err.Error())
 	}
 	metaTag := `<meta name="vops-base" content="` + basePath + `">`
-	basePatched := bytes.ReplaceAll(indexHTML, []byte("</head>"), []byte(metaTag+"</head>"))
+	// Inject <base> so Vite's relative './assets/...' URLs resolve from the app
+	// root rather than the current route directory (nested routes like
+	// /accounts/:ip would otherwise resolve to /accounts/assets/... and 404).
+	baseHref := basePath
+	if baseHref == "" {
+		baseHref = "/"
+	} else {
+		baseHref += "/"
+	}
+	baseTag := `<base href="` + baseHref + `">`
+	basePatched := bytes.ReplaceAll(indexHTML, []byte("</head>"), []byte(baseTag+metaTag+"</head>"))
 
 	fileServer := http.FileServer(http.FS(distFS))
 	return func(w http.ResponseWriter, r *http.Request) {

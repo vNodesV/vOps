@@ -21,6 +21,8 @@ export default function UpgradeModal({ vmName, upgradeURL, onClose, onStart, onD
   const [errMsg, setErrMsg]     = useState('');
   const cancelRef               = useRef<(() => void) | null>(null);
   const bottomRef               = useRef<HTMLDivElement>(null);
+  const sawErrorRef             = useRef(false);
+  const lastErrorRef            = useRef('');
 
   // Escape to close only when not actively running.
   useEffect(() => {
@@ -43,6 +45,8 @@ export default function UpgradeModal({ vmName, upgradeURL, onClose, onStart, onD
     setPhase('running');
     setLog([]);
     setErrMsg('');
+    sawErrorRef.current = false;
+    lastErrorRef.current = '';
     onStart?.();
 
     const body = pass ? { sudo_password: pass } : {};
@@ -53,12 +57,27 @@ export default function UpgradeModal({ vmName, upgradeURL, onClose, onStart, onD
       (msg) => {
         try {
           const ev = JSON.parse(msg.data) as { step: string; msg: string };
-          setLog(prev => [...prev, { step: ev.step ?? '', text: ev.msg ?? msg.data }]);
+          const step = ev.step ?? '';
+          const text = ev.msg ?? msg.data;
+          if (step === 'error' || step.endsWith(':error')) {
+            sawErrorRef.current = true;
+            lastErrorRef.current = text;
+            setErrMsg(text);
+          }
+          setLog(prev => [...prev, { step, text }]);
         } catch {
           setLog(prev => [...prev, { step: '', text: msg.data }]);
         }
       },
-      () => { setPhase('done'); onDone?.(true); },
+      () => {
+        if (sawErrorRef.current) {
+          setPhase('error');
+          onDone?.(false, lastErrorRef.current || 'upgrade failed');
+        } else {
+          setPhase('done');
+          onDone?.(true);
+        }
+      },
       (err) => { setErrMsg(err.message); setPhase('error'); onDone?.(false, err.message); },
       body,
     );

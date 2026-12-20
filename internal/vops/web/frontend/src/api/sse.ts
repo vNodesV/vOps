@@ -35,20 +35,36 @@ export function openSSEStream(
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
+    let event: Partial<SSEMessage> = {};
+    const dispatch = () => {
+      if (event.data !== undefined) {
+        onMessage(event as SSEMessage);
+        event = {};
+      }
+    };
+    const processLine = (line: string) => {
+      if (line.startsWith('event:')) event.event = line.slice(6).trim();
+      else if (line.startsWith('data:')) {
+        // Per SSE spec a single leading space after 'data:' is stripped, and
+        // multiple data lines are joined with '\n'. Preserve the rest verbatim.
+        const chunk = line.slice(5).replace(/^ /, '');
+        event.data = event.data === undefined ? chunk : event.data + '\n' + chunk;
+      } else if (line === '') {
+        dispatch();
+      }
+    };
     for (;;) {
       const { done, value } = await reader.read();
-      if (done) { onDone?.(); break; }
-      buffer += decoder.decode(value, { stream: true });
+      if (value) buffer += decoder.decode(value, { stream: !done });
       const lines = buffer.split('\n');
       buffer = lines.pop() ?? '';
-      let event: Partial<SSEMessage> = {};
-      for (const line of lines) {
-        if (line.startsWith('event:')) event.event = line.slice(6).trim();
-        else if (line.startsWith('data:')) event.data = line.slice(5).trim();
-        else if (line === '' && event.data !== undefined) {
-          onMessage(event as SSEMessage);
-          event = {};
-        }
+      for (const line of lines) processLine(line);
+      if (done) {
+        // Flush a final unterminated line/event before signalling completion.
+        if (buffer !== '') { processLine(buffer); buffer = ''; }
+        dispatch();
+        onDone?.();
+        break;
       }
     }
   }).catch((err: unknown) => {
