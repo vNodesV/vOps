@@ -927,8 +927,7 @@ func (d *DB) BackfillHourly(hours int) error {
 	return nil
 }
 
-// ChartRequestsLast24h returns requests per hour over the last 24 hours plus
-// the cumulative total across the window.
+// ChartRequestsLast24h returns actual requests per hour over the last 24 hours.
 func (d *DB) ChartRequestsLast24h() (*ChartSeries, error) {
 	keys := hourBuckets(24)
 	byHour := make(map[string]float64, len(keys))
@@ -950,20 +949,14 @@ func (d *DB) ChartRequestsLast24h() (*ChartSeries, error) {
 	}
 	labels := make([]string, len(keys))
 	newVals := make([]float64, len(keys))
-	totalVals := make([]float64, len(keys))
-	var run float64
 	for i, key := range keys {
 		labels[i] = hourKeyLabel(key)
-		v := byHour[key]
-		newVals[i] = v
-		run += v
-		totalVals[i] = run
+		newVals[i] = byHour[key]
 	}
 	return &ChartSeries{
 		Labels: labels,
 		Series: []SeriesLine{
 			{Name: "New Requests", Color: chartColors[0], Values: newVals},
-			{Name: "Total Requests", Color: chartColors[1], Values: totalVals},
 		},
 	}, nil
 }
@@ -983,8 +976,8 @@ func rangeBucketLabels(start time.Time) []string {
 	return labels
 }
 
-// ChartRequestsLastHour returns requests per 5-minute bucket over the last
-// hour (scanned directly from the indexed ts column) plus the cumulative total.
+// ChartRequestsLastHour returns actual requests per 5-minute bucket over the
+// last hour (scanned directly from the indexed ts column).
 func (d *DB) ChartRequestsLastHour() (*ChartSeries, error) {
 	start := rangeBucketStart(time.Now())
 	startTs := start.Format("2006-01-02T15:04:05Z")
@@ -1013,17 +1006,10 @@ func (d *DB) ChartRequestsLastHour() (*ChartSeries, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	totalVals := make([]float64, len(buckets))
-	var run float64
-	for i, v := range buckets {
-		run += v
-		totalVals[i] = run
-	}
 	return &ChartSeries{
 		Labels: rangeBucketLabels(start),
 		Series: []SeriesLine{
 			{Name: "New Requests", Color: chartColors[0], Values: buckets},
-			{Name: "Total Requests", Color: chartColors[1], Values: totalVals},
 		},
 	}, nil
 }
