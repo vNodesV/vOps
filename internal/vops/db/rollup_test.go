@@ -96,3 +96,91 @@ func TestRollupRebuildAndCharts(t *testing.T) {
 		t.Fatalf("osint freshness: %v", err)
 	}
 }
+
+func TestHourlyRollupsAndRangeCharts(t *testing.T) {
+	d := openTestDB(t)
+	ts := time.Now().UTC().Truncate(time.Minute).Format("2006-01-02T15:04:05Z")
+	hourKey := ts[:13]
+
+	for _, e := range []*db.RequestEvent{
+		{Archive: "h.tar.gz", Ts: ts, IP: "1.1.1.1", Method: "GET", Path: "/rpc", Host: "rpc.example", Route: "RPC", Status: "COMPLETED", Country: "US", ASN: "AS1"},
+		{Archive: "h.tar.gz", Ts: ts, IP: "2.2.2.2", Method: "POST", Path: "/api", Host: "api.example", Route: "API", Status: "COMPLETED", Country: "FR", ASN: "AS2"},
+		{Archive: "h.tar.gz", Ts: ts, IP: "1.1.1.1", Method: "GET", Path: "/ws", Host: "rpc.example", Route: "WSS", Status: "COMPLETED", Country: "US", ASN: "AS1"},
+	} {
+		if _, err := d.Exec(`INSERT INTO request_events
+			(archive, ts, request_id, ip, method, path, host, route, status, country, asn, user_agent)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+			e.Archive, e.Ts, "", e.IP, e.Method, e.Path, e.Host, e.Route, e.Status, e.Country, e.ASN, ""); err != nil {
+			t.Fatalf("insert event: %v", err)
+		}
+	}
+	if _, err := d.Exec(`INSERT INTO ratelimit_events (archive, ts, ip, reason) VALUES (?,?,?,?)`,
+		"h.tar.gz", ts, "1.1.1.1", "rps"); err != nil {
+		t.Fatalf("insert rl: %v", err)
+	}
+	if err := d.UpsertIPAccount(&db.IPAccount{
+		IP: "1.1.1.1", FirstSeen: ts, LastSeen: ts, TotalRequests: 2, Status: "active",
+		Country: "US", ASN: "AS1", OpenPorts: "[]", ThreatScore: -1, AbuseScore: -1,
+		VTMalicious: -1, Hostnames: "[]", Tags: "[]", ThreatFlags: "[]", Services: "{}",
+	}); err != nil {
+		t.Fatalf("upsert account: %v", err)
+	}
+
+	if err := d.RebuildHours([]string{hourKey}); err != nil {
+		t.Fatalf("rebuild hour: %v", err)
+	}
+	var ws int64
+	if err := d.QueryRow(`SELECT ws_requests FROM hourly_stats WHERE hour = ?`, hourKey).Scan(&ws); err != nil {
+		t.Fatalf("hourly_stats: %v", err)
+	}
+	if ws != 1 {
+		t.Errorf("ws_requests = %d, want 1", ws)
+	}
+
+	s24, err := d.ChartRequestsLast24h()
+	if err != nil {
+		t.Fatalf("requests 24h: %v", err)
+	}
+	if len(s24.Labels) != 24 || len(s24.Series) != 2 {
+		t.Fatalf("requests 24h shape: labels=%d series=%d", len(s24.Labels), len(s24.Series))
+	}
+	if s24.Series[0].Values[23] != 3 || s24.Series[1].Values[23] != 3 {
+		t.Errorf("requests 24h last bucket: new=%v total=%v, want 3/3", s24.Series[0].Values[23], s24.Series[1].Values[23])
+	}
+
+	s1h, err := d.ChartRequestsLastHour()
+	if err != nil {
+		t.Fatalf("requests 1h: %v", err)
+	}
+	var sum1h float64
+	for _, v := range s1h.Series[0].Values {
+		sum1h += v
+	}
+	if len(s1h.Labels) != 12 || sum1h != 3 {
+		t.Errorf("requests 1h: labels=%d sum=%v, want 12/3", len(s1h.Labels), sum1h)
+	}
+
+	ips24, err := d.ChartIPsLast24h()
+	if err != nil {
+		t.Fatalf("ips 24h: %v", err)
+	}
+	if ips24.Series[0].Values[23] != 1 || ips24.Series[1].Values[23] != 1 {
+		t.Errorf("ips 24h last bucket: new=%v total=%v, want 1/1", ips24.Series[0].Values[23], ips24.Series[1].Values[23])
+	}
+
+	ips1h, err := d.ChartIPsLastHour()
+	if err != nil {
+		t.Fatalf("ips 1h: %v", err)
+	}
+	var ipsSum float64
+	for _, v := range ips1h.Series[0].Values {
+		ipsSum += v
+	}
+	if ipsSum != 1 || ips1h.Series[1].Values[11] != 1 {
+		t.Errorf("ips 1h: sum=%v total=%v, want 1/1", ipsSum, ips1h.Series[1].Values[11])
+	}
+
+	if err := d.BackfillHourly(2); err != nil {
+		t.Fatalf("backfill hourly: %v", err)
+	}
+}

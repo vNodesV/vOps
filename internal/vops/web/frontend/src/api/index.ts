@@ -25,9 +25,9 @@ export const logout = () =>
 export const getStats = () => apiFetch<Stats>('/api/v1/stats');
 
 // Charts
-export const getChart = (type: string, days?: number) =>
+export const getChart = (type: string, days?: number, range?: string) =>
   apiFetch<ChartSeries | ChartPoint[] | EndpointStat[]>(
-    `/api/v1/chart?type=${type}${days ? `&days=${days}` : ''}`,
+    `/api/v1/chart?type=${type}${days ? `&days=${days}` : ''}${range ? `&range=${range}` : ''}`,
   );
 
 // Accounts

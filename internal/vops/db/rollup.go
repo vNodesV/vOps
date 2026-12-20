@@ -9,7 +9,9 @@ package db
 // chart endpoints read only the small daily_* tables.
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -788,4 +790,338 @@ func (d *DB) ChartOSINTFreshness() ([]ChartPoint, error) {
 
 func (d *DB) ChartRatelimitReasons(days int) ([]ChartPoint, error) {
 	return d.breakdownPoints("rl_reason", days, 10)
+}
+
+// ---------------------------------------------------------------------------
+// Hourly rollup + short-range (1h / 24h) charts
+// ---------------------------------------------------------------------------
+
+// hourKey is the hourly_stats primary key format (YYYY-MM-DDTHH, UTC).
+const hourKeyLayout = "2006-01-02T15"
+
+// hourBounds returns the RFC3339 range [start, end) covering hour (YYYY-MM-DDTHH).
+func hourBounds(hour string) (string, string, error) {
+	t, err := time.Parse(hourKeyLayout, hour)
+	if err != nil {
+		return "", "", fmt.Errorf("hourly rollup: bad hour %q: %w", hour, err)
+	}
+	return t.Format("2006-01-02T15:04:05Z"),
+		t.Add(time.Hour).Format("2006-01-02T15:04:05Z"), nil
+}
+
+// hourBuckets returns `n` consecutive UTC hour keys ending with the current hour.
+func hourBuckets(n int) []string {
+	if n < 1 {
+		n = 1
+	}
+	now := time.Now().UTC().Truncate(time.Hour)
+	out := make([]string, n)
+	for i := 0; i < n; i++ {
+		out[i] = now.Add(time.Duration(-(n - 1 - i)) * time.Hour).Format(hourKeyLayout)
+	}
+	return out
+}
+
+// hourKeyLabel turns an hour key into a short chart label ("MM-DD HH:00").
+func hourKeyLabel(key string) string {
+	if len(key) != len("2006-01-02T15") {
+		return key
+	}
+	return key[5:10] + " " + key[11:13] + ":00"
+}
+
+// RebuildHour recomputes hourly_stats for one hour from the raw event tables.
+// Idempotent: the existing row is replaced.
+func (d *DB) RebuildHour(hour string) error {
+	start, end, err := hourBounds(hour)
+	if err != nil {
+		return err
+	}
+
+	tx, err := d.Begin()
+	if err != nil {
+		return fmt.Errorf("hourly rollup: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var requests, ws int64
+	if err := tx.QueryRow(`
+		SELECT COUNT(*),
+		       COALESCE(SUM(CASE WHEN lower(route) LIKE 'ws%' OR lower(route) = 'websocket' THEN 1 ELSE 0 END), 0)
+		FROM request_events WHERE ts >= ? AND ts < ?`, start, end).Scan(&requests, &ws); err != nil {
+		return fmt.Errorf("hourly rollup: scan requests: %w", err)
+	}
+	var rl int64
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM ratelimit_events WHERE ts >= ? AND ts < ?`,
+		start, end).Scan(&rl); err != nil {
+		return fmt.Errorf("hourly rollup: scan ratelimits: %w", err)
+	}
+
+	if _, err := tx.Exec(`INSERT INTO hourly_stats (hour, requests, ratelimit, ws_requests)
+		VALUES (?, ?, ?, ?)
+		ON CONFLICT(hour) DO UPDATE SET
+			requests = excluded.requests,
+			ratelimit = excluded.ratelimit,
+			ws_requests = excluded.ws_requests`,
+		hour, requests, rl, ws); err != nil {
+		return fmt.Errorf("hourly rollup: upsert %s: %w", hour, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("hourly rollup: commit: %w", err)
+	}
+	return nil
+}
+
+// RebuildHours rebuilds the hourly rollup for each distinct hour in hours.
+func (d *DB) RebuildHours(hours []string) error {
+	seen := map[string]bool{}
+	for _, hour := range hours {
+		if hour == "" || seen[hour] {
+			continue
+		}
+		seen[hour] = true
+		if err := d.RebuildHour(hour); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// BackfillHourly rebuilds the hourly rollup for the last `hours` hours. Hours
+// with no events are recorded as zero rows so later startups skip them.
+// Safe to run in a background goroutine.
+func (d *DB) BackfillHourly(hours int) error {
+	if hours < 1 {
+		hours = 1
+	}
+	now := time.Now().UTC().Truncate(time.Hour)
+	for i := 0; i < hours; i++ {
+		key := now.Add(-time.Duration(i) * time.Hour).Format(hourKeyLayout)
+		var have int
+		if err := d.QueryRow(`SELECT COUNT(*) FROM hourly_stats WHERE hour = ?`, key).Scan(&have); err != nil {
+			return fmt.Errorf("hourly rollup: check %s: %w", key, err)
+		}
+		if have > 0 {
+			continue
+		}
+		start, end, err := hourBounds(key)
+		if err != nil {
+			return err
+		}
+		var any int
+		if err := d.QueryRow(`SELECT 1 FROM request_events WHERE ts >= ? AND ts < ? LIMIT 1`,
+			start, end).Scan(&any); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				if _, err2 := d.Exec(`INSERT INTO hourly_stats (hour, requests, ratelimit, ws_requests)
+					VALUES (?, 0, 0, 0) ON CONFLICT(hour) DO NOTHING`, key); err2 != nil {
+					return fmt.Errorf("hourly rollup: seed empty %s: %w", key, err2)
+				}
+				continue
+			}
+			return fmt.Errorf("hourly rollup: probe %s: %w", key, err)
+		}
+		if err := d.RebuildHour(key); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ChartRequestsLast24h returns requests per hour over the last 24 hours plus
+// the cumulative total across the window.
+func (d *DB) ChartRequestsLast24h() (*ChartSeries, error) {
+	keys := hourBuckets(24)
+	byHour := make(map[string]float64, len(keys))
+	rows, err := d.Query(`SELECT hour, requests FROM hourly_stats WHERE hour >= ?`, keys[0])
+	if err != nil {
+		return nil, fmt.Errorf("chart requests 24h: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var hour string
+		var n int64
+		if err := rows.Scan(&hour, &n); err != nil {
+			return nil, err
+		}
+		byHour[hour] = float64(n)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	labels := make([]string, len(keys))
+	newVals := make([]float64, len(keys))
+	totalVals := make([]float64, len(keys))
+	var run float64
+	for i, key := range keys {
+		labels[i] = hourKeyLabel(key)
+		v := byHour[key]
+		newVals[i] = v
+		run += v
+		totalVals[i] = run
+	}
+	return &ChartSeries{
+		Labels: labels,
+		Series: []SeriesLine{
+			{Name: "New Requests", Color: chartColors[0], Values: newVals},
+			{Name: "Total Requests", Color: chartColors[1], Values: totalVals},
+		},
+	}, nil
+}
+
+// rangeBucketStart returns the start of the 12x5min window ending at the
+// current 5-minute bucket.
+func rangeBucketStart(now time.Time) time.Time {
+	return now.UTC().Truncate(5 * time.Minute).Add(-55 * time.Minute)
+}
+
+// rangeBucketLabels returns the 12 "HH:MM" labels for the 1h window.
+func rangeBucketLabels(start time.Time) []string {
+	labels := make([]string, 12)
+	for i := range labels {
+		labels[i] = start.Add(time.Duration(i) * 5 * time.Minute).Format("15:04")
+	}
+	return labels
+}
+
+// ChartRequestsLastHour returns requests per 5-minute bucket over the last
+// hour (scanned directly from the indexed ts column) plus the cumulative total.
+func (d *DB) ChartRequestsLastHour() (*ChartSeries, error) {
+	start := rangeBucketStart(time.Now())
+	startTs := start.Format("2006-01-02T15:04:05Z")
+	rows, err := d.Query(`SELECT substr(ts, 1, 16) AS minute, COUNT(*)
+		FROM request_events WHERE ts >= ? GROUP BY minute`, startTs)
+	if err != nil {
+		return nil, fmt.Errorf("chart requests 1h: %w", err)
+	}
+	defer rows.Close()
+	buckets := make([]float64, 12)
+	for rows.Next() {
+		var minute string
+		var n int64
+		if err := rows.Scan(&minute, &n); err != nil {
+			return nil, err
+		}
+		t, err := time.Parse("2006-01-02T15:04", minute)
+		if err != nil {
+			continue
+		}
+		idx := int(t.Sub(start) / (5 * time.Minute))
+		if idx >= 0 && idx < len(buckets) {
+			buckets[idx] += float64(n)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	totalVals := make([]float64, len(buckets))
+	var run float64
+	for i, v := range buckets {
+		run += v
+		totalVals[i] = run
+	}
+	return &ChartSeries{
+		Labels: rangeBucketLabels(start),
+		Series: []SeriesLine{
+			{Name: "New Requests", Color: chartColors[0], Values: buckets},
+			{Name: "Total Requests", Color: chartColors[1], Values: totalVals},
+		},
+	}, nil
+}
+
+// ChartIPsLast24h returns new IPs per hour over the last 24 hours plus the
+// cumulative total (all IPs seen up to each bucket).
+func (d *DB) ChartIPsLast24h() (*ChartSeries, error) {
+	keys := hourBuckets(24)
+	startTs := keys[0] + ":00:00Z"
+	var before float64
+	if err := d.QueryRow(`SELECT COUNT(*) FROM ip_accounts WHERE first_seen <> '' AND first_seen < ?`,
+		startTs).Scan(&before); err != nil {
+		return nil, fmt.Errorf("chart ips 24h base: %w", err)
+	}
+	byHour := make(map[string]float64)
+	rows, err := d.Query(`SELECT substr(first_seen, 1, 13) AS hour, COUNT(*)
+		FROM ip_accounts WHERE first_seen >= ? GROUP BY hour`, startTs)
+	if err != nil {
+		return nil, fmt.Errorf("chart ips 24h: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var hour string
+		var n int64
+		if err := rows.Scan(&hour, &n); err != nil {
+			return nil, err
+		}
+		byHour[hour] = float64(n)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	labels := make([]string, len(keys))
+	newVals := make([]float64, len(keys))
+	totalVals := make([]float64, len(keys))
+	run := before
+	for i, key := range keys {
+		labels[i] = hourKeyLabel(key)
+		v := byHour[key]
+		newVals[i] = v
+		run += v
+		totalVals[i] = run
+	}
+	return &ChartSeries{
+		Labels: labels,
+		Series: []SeriesLine{
+			{Name: "New IPs", Color: chartColors[0], Values: newVals},
+			{Name: "Total IPs", Color: chartColors[1], Values: totalVals},
+		},
+	}, nil
+}
+
+// ChartIPsLastHour returns new IPs per 5-minute bucket over the last hour plus
+// the cumulative total.
+func (d *DB) ChartIPsLastHour() (*ChartSeries, error) {
+	start := rangeBucketStart(time.Now())
+	startTs := start.Format("2006-01-02T15:04:05Z")
+	var before float64
+	if err := d.QueryRow(`SELECT COUNT(*) FROM ip_accounts WHERE first_seen <> '' AND first_seen < ?`,
+		startTs).Scan(&before); err != nil {
+		return nil, fmt.Errorf("chart ips 1h base: %w", err)
+	}
+	rows, err := d.Query(`SELECT substr(first_seen, 1, 16) AS minute, COUNT(*)
+		FROM ip_accounts WHERE first_seen >= ? GROUP BY minute`, startTs)
+	if err != nil {
+		return nil, fmt.Errorf("chart ips 1h: %w", err)
+	}
+	defer rows.Close()
+	buckets := make([]float64, 12)
+	for rows.Next() {
+		var minute string
+		var n int64
+		if err := rows.Scan(&minute, &n); err != nil {
+			return nil, err
+		}
+		t, err := time.Parse("2006-01-02T15:04", minute)
+		if err != nil {
+			continue
+		}
+		idx := int(t.Sub(start) / (5 * time.Minute))
+		if idx >= 0 && idx < len(buckets) {
+			buckets[idx] += float64(n)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	totalVals := make([]float64, len(buckets))
+	run := before
+	for i, v := range buckets {
+		run += v
+		totalVals[i] = run
+	}
+	return &ChartSeries{
+		Labels: rangeBucketLabels(start),
+		Series: []SeriesLine{
+			{Name: "New IPs", Color: chartColors[0], Values: buckets},
+			{Name: "Total IPs", Color: chartColors[1], Values: totalVals},
+		},
+	}, nil
 }

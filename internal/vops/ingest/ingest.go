@@ -258,9 +258,13 @@ func (ing *Ingester) ingestCore(path string) error {
 
 	// --- Refresh dashboard rollups for every day touched by this archive. ---
 	days := map[string]bool{}
+	hours := map[string]bool{}
 	collect := func(ts string) {
 		if len(ts) >= 10 {
 			days[ts[:10]] = true
+		}
+		if len(ts) >= 13 {
+			hours[ts[:13]] = true
 		}
 	}
 	for _, e := range requests {
@@ -276,6 +280,15 @@ func (ing *Ingester) ingestCore(path string) error {
 	if len(dayList) > 0 {
 		if err := ing.db.RebuildDays(dayList); err != nil {
 			return fmt.Errorf("rollup %s: %w", name, err)
+		}
+	}
+	hourList := make([]string, 0, len(hours))
+	for h := range hours {
+		hourList = append(hourList, h)
+	}
+	if len(hourList) > 0 {
+		if err := ing.db.RebuildHours(hourList); err != nil {
+			return fmt.Errorf("hourly rollup %s: %w", name, err)
 		}
 	}
 	return nil

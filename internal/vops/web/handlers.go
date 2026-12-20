@@ -422,6 +422,33 @@ func (s *Server) handleAPIChart(w http.ResponseWriter, r *http.Request) {
 		days = d
 	}
 
+	// Short-window variants for the two default charts (requests / IPs over time).
+	if (chartType == "requests_over_time" || chartType == "ips_over_time") &&
+		(r.URL.Query().Get("range") == "1h" || r.URL.Query().Get("range") == "24h") {
+		rng := r.URL.Query().Get("range")
+		var (
+			series *db.ChartSeries
+			err    error
+		)
+		switch {
+		case chartType == "requests_over_time" && rng == "1h":
+			series, err = s.db.ChartRequestsLastHour()
+		case chartType == "requests_over_time" && rng == "24h":
+			series, err = s.db.ChartRequestsLast24h()
+		case chartType == "ips_over_time" && rng == "1h":
+			series, err = s.db.ChartIPsLastHour()
+		default:
+			series, err = s.db.ChartIPsLast24h()
+		}
+		if err != nil {
+			logging.Print("ERR", "web", "internal error", logging.F("err", err))
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
+			return
+		}
+		writeJSON(w, http.StatusOK, series)
+		return
+	}
+
 	// Multi-series time charts.
 	var seriesFn func(int) (*db.ChartSeries, error)
 	switch chartType {

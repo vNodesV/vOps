@@ -96,10 +96,19 @@ function toRechartsData(cs: ChartSeries): Array<Record<string, string | number>>
 /* ── Chart Panel ─────────────────────────────────────────────── */
 
 type ChartKind = 'line' | 'bar' | 'pie';
-interface ChartDef { key: string; label: string; kind: ChartKind; }
+interface ChartDef { key: string; label: string; kind: ChartKind; ranges?: string[]; }
+
+const DEFAULT_RANGES = ['7d', '30d', '90d'];
+const RANGE_LABELS: Record<string, string> = {
+  '1h': 'Last hour',
+  '24h': 'Last 24h',
+  '7d': '7d',
+  '30d': '30d',
+  '90d': '90d',
+};
 
 const TRAFFIC_CHARTS: ChartDef[] = [
-  { key: 'requests_over_time', label: 'Requests over time', kind: 'line' },
+  { key: 'requests_over_time', label: 'Requests over time', kind: 'line', ranges: ['1h', '24h', '7d', '30d', '90d'] },
   { key: 'ratelimits_by_reason', label: 'Rate-limit events by reason', kind: 'line' },
   { key: 'traffic_by_host', label: 'Traffic by host', kind: 'line' },
   { key: 'outcome_over_time', label: 'Outcomes over time', kind: 'line' },
@@ -114,7 +123,7 @@ const TRAFFIC_CHARTS: ChartDef[] = [
 ];
 
 const IP_CHARTS: ChartDef[] = [
-  { key: 'ips_over_time', label: 'IPs over time', kind: 'line' },
+  { key: 'ips_over_time', label: 'IPs over time', kind: 'line', ranges: ['1h', '24h', '7d', '30d', '90d'] },
   { key: 'new_ips_by_country', label: 'New IPs by country', kind: 'line' },
   { key: 'blocked_over_time', label: 'Blocked IPs over time', kind: 'line' },
   { key: 'threat_distribution', label: 'Threat score distribution', kind: 'bar' },
@@ -141,12 +150,15 @@ const shortLabel = (v: string) => (v.length > 18 ? v.slice(0, 16) + '…' : v);
 
 function ChartPanel({ charts, defaultKey }: { charts: ChartDef[]; defaultKey: string }) {
   const [chartKey, setChartKey] = useState(defaultKey);
-  const [days, setDays] = useState(30);
+  const [range, setRange] = useState('30d');
   const def = charts.find((c) => c.key === chartKey) ?? charts[0];
+  const ranges = def.ranges ?? DEFAULT_RANGES;
+  const activeRange = ranges.includes(range) ? range : '30d';
+  const days = activeRange.endsWith('d') ? Number(activeRange.slice(0, -1)) : 30;
 
   const { data, isLoading, isError } = useQuery({
-    queryKey: ['chart', def.key, days],
-    queryFn: () => getChart(def.key, days),
+    queryKey: ['chart', def.key, activeRange],
+    queryFn: () => getChart(def.key, days, activeRange),
     refetchInterval: 65_000,
   });
 
@@ -244,10 +256,10 @@ function ChartPanel({ charts, defaultKey }: { charts: ChartDef[]; defaultKey: st
             <option key={c.key} value={c.key}>{c.label}</option>
           ))}
         </select>
-        <select aria-label="Time range" value={days} onChange={(e) => setDays(Number(e.target.value))} style={selectStyle}>
-          <option value={7}>7d</option>
-          <option value={30}>30d</option>
-          <option value={90}>90d</option>
+        <select aria-label="Time range" value={activeRange} onChange={(e) => setRange(e.target.value)} style={selectStyle}>
+          {ranges.map((r) => (
+            <option key={r} value={r}>{RANGE_LABELS[r] ?? r}</option>
+          ))}
         </select>
       </div>
       {body}

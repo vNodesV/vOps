@@ -464,6 +464,9 @@ func cmdStart(f flags) int {
 		if err := database.BackfillRollup(90); err != nil {
 			fmt.Fprintf(os.Stderr, "vops: rollup backfill: %v\n", err)
 		}
+		if err := database.BackfillHourly(48); err != nil {
+			fmt.Fprintf(os.Stderr, "vops: hourly rollup backfill: %v\n", err)
+		}
 	}()
 
 	// Fleet module — initialize from config/infra/*.toml and chain [management] sections.

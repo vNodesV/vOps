@@ -91,6 +91,7 @@ CREATE INDEX IF NOT EXISTS idx_ratelimit_events_ip ON ratelimit_events(ip);
 CREATE INDEX IF NOT EXISTS idx_ratelimit_events_ts ON ratelimit_events(ts);
 CREATE INDEX IF NOT EXISTS idx_ip_accounts_status ON ip_accounts(status);
 CREATE INDEX IF NOT EXISTS idx_ip_accounts_threat_score ON ip_accounts(threat_score);
+CREATE INDEX IF NOT EXISTS idx_ip_accounts_first_seen ON ip_accounts(first_seen);
 
 -- Pre-aggregated daily rollups so dashboard charts never scan request_events
 -- (tens of millions of rows). Rebuilt per archive-day during ingest.
@@ -108,6 +109,15 @@ CREATE TABLE IF NOT EXISTS daily_breakdown (
 	PRIMARY KEY (day, kind, key)
 );
 CREATE INDEX IF NOT EXISTS idx_daily_breakdown_kind ON daily_breakdown(kind, day);
+
+-- Hourly request rollup for the dashboard "last 24h" chart. Rebuilt per
+-- touched hour during ingest and backfilled on startup.
+CREATE TABLE IF NOT EXISTS hourly_stats (
+	hour         TEXT PRIMARY KEY,
+	requests     INTEGER NOT NULL DEFAULT 0,
+	ratelimit    INTEGER NOT NULL DEFAULT 0,
+	ws_requests  INTEGER NOT NULL DEFAULT 0
+);
 
 CREATE TABLE IF NOT EXISTS blocked_ips (
 	id          INTEGER PRIMARY KEY AUTOINCREMENT,
