@@ -164,8 +164,11 @@ func TestHourlyRollupsAndRangeCharts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ips 24h: %v", err)
 	}
-	if ips24.Series[0].Values[23] != 1 || ips24.Series[1].Values[23] != 1 {
-		t.Errorf("ips 24h last bucket: new=%v total=%v, want 1/1", ips24.Series[0].Values[23], ips24.Series[1].Values[23])
+	if len(ips24.Series) != 1 {
+		t.Errorf("ips 24h series count = %d, want 1", len(ips24.Series))
+	}
+	if ips24.Series[0].Values[23] != 1 {
+		t.Errorf("ips 24h last bucket: new=%v, want 1", ips24.Series[0].Values[23])
 	}
 
 	ips1h, err := d.ChartIPsLastHour()
@@ -176,8 +179,8 @@ func TestHourlyRollupsAndRangeCharts(t *testing.T) {
 	for _, v := range ips1h.Series[0].Values {
 		ipsSum += v
 	}
-	if ipsSum != 1 || ips1h.Series[1].Values[11] != 1 {
-		t.Errorf("ips 1h: sum=%v total=%v, want 1/1", ipsSum, ips1h.Series[1].Values[11])
+	if len(ips1h.Series) != 1 || ipsSum != 1 {
+		t.Errorf("ips 1h: series=%d sum=%v, want 1/1", len(ips1h.Series), ipsSum)
 	}
 
 	if err := d.BackfillHourly(2); err != nil {

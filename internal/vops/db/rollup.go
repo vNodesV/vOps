@@ -1033,11 +1033,6 @@ func (d *DB) ChartRequestsLastHour() (*ChartSeries, error) {
 func (d *DB) ChartIPsLast24h() (*ChartSeries, error) {
 	keys := hourBuckets(24)
 	startTs := keys[0] + ":00:00Z"
-	var before float64
-	if err := d.QueryRow(`SELECT COUNT(*) FROM ip_accounts WHERE first_seen <> '' AND first_seen < ?`,
-		startTs).Scan(&before); err != nil {
-		return nil, fmt.Errorf("chart ips 24h base: %w", err)
-	}
 	byHour := make(map[string]float64)
 	rows, err := d.Query(`SELECT substr(first_seen, 1, 13) AS hour, COUNT(*)
 		FROM ip_accounts WHERE first_seen >= ? GROUP BY hour`, startTs)
@@ -1058,34 +1053,22 @@ func (d *DB) ChartIPsLast24h() (*ChartSeries, error) {
 	}
 	labels := make([]string, len(keys))
 	newVals := make([]float64, len(keys))
-	totalVals := make([]float64, len(keys))
-	run := before
 	for i, key := range keys {
 		labels[i] = hourKeyLabel(key)
-		v := byHour[key]
-		newVals[i] = v
-		run += v
-		totalVals[i] = run
+		newVals[i] = byHour[key]
 	}
 	return &ChartSeries{
 		Labels: labels,
 		Series: []SeriesLine{
 			{Name: "New IPs", Color: chartColors[0], Values: newVals},
-			{Name: "Total IPs", Color: chartColors[1], Values: totalVals},
 		},
 	}, nil
 }
 
-// ChartIPsLastHour returns new IPs per 5-minute bucket over the last hour plus
-// the cumulative total.
+// ChartIPsLastHour returns new IPs per 5-minute bucket over the last hour.
 func (d *DB) ChartIPsLastHour() (*ChartSeries, error) {
 	start := rangeBucketStart(time.Now())
 	startTs := start.Format("2006-01-02T15:04:05Z")
-	var before float64
-	if err := d.QueryRow(`SELECT COUNT(*) FROM ip_accounts WHERE first_seen <> '' AND first_seen < ?`,
-		startTs).Scan(&before); err != nil {
-		return nil, fmt.Errorf("chart ips 1h base: %w", err)
-	}
 	rows, err := d.Query(`SELECT substr(first_seen, 1, 16) AS minute, COUNT(*)
 		FROM ip_accounts WHERE first_seen >= ? GROUP BY minute`, startTs)
 	if err != nil {
@@ -1111,17 +1094,10 @@ func (d *DB) ChartIPsLastHour() (*ChartSeries, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	totalVals := make([]float64, len(buckets))
-	run := before
-	for i, v := range buckets {
-		run += v
-		totalVals[i] = run
-	}
 	return &ChartSeries{
 		Labels: rangeBucketLabels(start),
 		Series: []SeriesLine{
 			{Name: "New IPs", Color: chartColors[0], Values: buckets},
-			{Name: "Total IPs", Color: chartColors[1], Values: totalVals},
 		},
 	}, nil
 }
