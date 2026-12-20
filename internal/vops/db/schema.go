@@ -82,6 +82,8 @@ CREATE TABLE IF NOT EXISTS intel_cache (
 	PRIMARY KEY (ip, source)
 );
 
+CREATE INDEX IF NOT EXISTS idx_request_events_archive ON request_events(archive);
+CREATE INDEX IF NOT EXISTS idx_ratelimit_events_archive ON ratelimit_events(archive);
 CREATE INDEX IF NOT EXISTS idx_request_events_ip ON request_events(ip);
 CREATE INDEX IF NOT EXISTS idx_request_events_ts ON request_events(ts);
 CREATE INDEX IF NOT EXISTS idx_request_events_host ON request_events(host);

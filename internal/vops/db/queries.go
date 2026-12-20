@@ -120,7 +120,32 @@ type BlockedIP struct {
 // Uses ON CONFLICT DO UPDATE so existing fields not in the VALUES clause
 // are preserved (unlike INSERT OR REPLACE which resets unset columns).
 func (d *DB) UpsertIPAccount(a *IPAccount) error {
-	const q = `INSERT INTO ip_accounts (
+	if _, err := d.Exec(upsertIPAccountSQL, ipAccountUpsertArgs(a)...); err != nil {
+		return fmt.Errorf("upsert ip_account %s: %w", a.IP, err)
+	}
+	return nil
+}
+
+// UpsertIPAccountTx is like UpsertIPAccount but executes inside tx.
+func UpsertIPAccountTx(tx *sql.Tx, a *IPAccount) error {
+	if _, err := tx.Exec(upsertIPAccountSQL, ipAccountUpsertArgs(a)...); err != nil {
+		return fmt.Errorf("upsert ip_account %s: %w", a.IP, err)
+	}
+	return nil
+}
+
+func ipAccountUpsertArgs(a *IPAccount) []any {
+	return []any{
+		a.IP, a.FirstSeen, a.LastSeen, a.TotalRequests, a.RatelimitEvents,
+		a.Country, a.ASN, a.Org, a.Hostnames, a.OpenPorts, a.Services,
+		a.VTMalicious, a.VTData, a.AbuseScore, a.AbuseData, a.ShodanData,
+		a.ThreatScore, a.ThreatFlags, a.IntelUpdatedAt,
+		a.Notes, a.Tags, a.Status,
+		a.RDNS, a.AbuseEmail, a.Moniker, a.ChainID, a.PingMs, a.Protocol, a.OSINTUpdatedAt,
+	}
+}
+
+const upsertIPAccountSQL = `INSERT INTO ip_accounts (
 		ip, first_seen, last_seen, total_requests, ratelimit_events,
 		country, asn, org, hostnames, open_ports, services,
 		vt_malicious, vt_data, abuse_score, abuse_data, shodan_data,
@@ -165,19 +190,6 @@ func (d *DB) UpsertIPAccount(a *IPAccount) error {
 		ping_ms           = CASE WHEN excluded.ping_ms >= 0 THEN excluded.ping_ms ELSE ping_ms END,
 		protocol          = CASE WHEN excluded.protocol <> '' THEN excluded.protocol ELSE protocol END,
 		osint_updated_at  = CASE WHEN excluded.osint_updated_at <> '' THEN excluded.osint_updated_at ELSE osint_updated_at END`
-	_, err := d.Exec(q,
-		a.IP, a.FirstSeen, a.LastSeen, a.TotalRequests, a.RatelimitEvents,
-		a.Country, a.ASN, a.Org, a.Hostnames, a.OpenPorts, a.Services,
-		a.VTMalicious, a.VTData, a.AbuseScore, a.AbuseData, a.ShodanData,
-		a.ThreatScore, a.ThreatFlags, a.IntelUpdatedAt,
-		a.Notes, a.Tags, a.Status,
-		a.RDNS, a.AbuseEmail, a.Moniker, a.ChainID, a.PingMs, a.Protocol, a.OSINTUpdatedAt,
-	)
-	if err != nil {
-		return fmt.Errorf("upsert ip_account %s: %w", a.IP, err)
-	}
-	return nil
-}
 
 // GetIPAccount returns the account for ip, or (nil, nil) if not found.
 func (d *DB) GetIPAccount(ip string) (*IPAccount, error) {

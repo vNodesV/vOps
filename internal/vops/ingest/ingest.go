@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/vNodesV/vOps/internal/vops/db"
@@ -23,6 +24,10 @@ import (
 type Ingester struct {
 	db          *db.DB
 	archivesDir string
+	// mu serializes ingest runs. The HTTP handler and the background Watcher
+	// can both call IngestAll concurrently; without this, their transactions
+	// contend on SQLite's single writer and fail with SQLITE_BUSY.
+	mu sync.Mutex
 }
 
 // New returns an Ingester that reads archives from archivesDir and writes
@@ -40,6 +45,12 @@ func New(d *db.DB, archivesDir string) *Ingester {
 // backup.YYYYMMDD_HHMMSS naming guarantees lexicographic == chronological),
 // and ingests each one sequentially.
 func (ing *Ingester) IngestAll() (processed int, err error) {
+	ing.mu.Lock()
+	defer ing.mu.Unlock()
+	return ing.ingestAllLocked()
+}
+
+func (ing *Ingester) ingestAllLocked() (processed int, err error) {
 	matches, err := filepath.Glob(filepath.Join(ing.archivesDir, "*.tar.gz"))
 	if err != nil {
 		return 0, fmt.Errorf("ingest: glob %s: %w", ing.archivesDir, err)
@@ -48,7 +59,7 @@ func (ing *Ingester) IngestAll() (processed int, err error) {
 	sort.Strings(matches) // oldest first
 
 	for _, path := range matches {
-		skipped, err := ing.IngestOne(path)
+		skipped, err := ing.ingestOneLocked(path)
 		if err != nil {
 			return processed, fmt.Errorf("ingest %s: %w", filepath.Base(path), err)
 		}
@@ -66,6 +77,8 @@ func (ing *Ingester) IngestAll() (processed int, err error) {
 // IngestAllForce re-ingests all *.tar.gz archives in archivesDir regardless
 // of prior ingestion state, overwriting existing records.
 func (ing *Ingester) IngestAllForce() (processed int, err error) {
+	ing.mu.Lock()
+	defer ing.mu.Unlock()
 	matches, err := filepath.Glob(filepath.Join(ing.archivesDir, "*.tar.gz"))
 	if err != nil {
 		return 0, fmt.Errorf("ingest: glob %s: %w", ing.archivesDir, err)
@@ -83,6 +96,12 @@ func (ing *Ingester) IngestAllForce() (processed int, err error) {
 // IngestOne ingests a single archive file by absolute path.
 // If the archive has already been ingested it returns (true, nil).
 func (ing *Ingester) IngestOne(path string) (skipped bool, err error) {
+	ing.mu.Lock()
+	defer ing.mu.Unlock()
+	return ing.ingestOneLocked(path)
+}
+
+func (ing *Ingester) ingestOneLocked(path string) (skipped bool, err error) {
 	name := filepath.Base(path)
 
 	already, err := ing.db.IsArchiveIngested(name)
@@ -174,6 +193,16 @@ func (ing *Ingester) ingestCore(path string) error {
 		return fmt.Errorf("begin tx %s: %w", name, err)
 	}
 	defer func() { _ = tx.Rollback() }() // no-op after commit
+
+	// Idempotency: a previous attempt may have committed events and then failed
+	// before recording the archive as ingested. Clear any partial rows for this
+	// archive so a retry (or IngestAllForce) never duplicates events.
+	if _, err := tx.Exec(`DELETE FROM request_events WHERE archive = ?`, name); err != nil {
+		return fmt.Errorf("clear request_events in %s: %w", name, err)
+	}
+	if _, err := tx.Exec(`DELETE FROM ratelimit_events WHERE archive = ?`, name); err != nil {
+		return fmt.Errorf("clear ratelimit_events in %s: %w", name, err)
+	}
 
 	for _, e := range requests {
 		const q = `INSERT INTO request_events (
@@ -282,6 +311,7 @@ func (ing *Ingester) upsertAccounts(reqs []*db.RequestEvent, rls []*db.RateLimit
 		}
 	}
 
+	var accounts []*db.IPAccount
 	for ip, s := range m {
 		existing, err := ing.db.GetIPAccount(ip)
 		if err != nil {
@@ -311,12 +341,9 @@ func (ing *Ingester) upsertAccounts(reqs []*db.RequestEvent, rls []*db.RateLimit
 			existing.RatelimitEvents = s.ratelimit
 			existing.Country = s.country
 			existing.ASN = s.asn
-
-			if err := ing.db.UpsertIPAccount(existing); err != nil {
-				return err
-			}
+			accounts = append(accounts, existing)
 		} else {
-			acct := &db.IPAccount{
+			accounts = append(accounts, &db.IPAccount{
 				IP:              ip,
 				FirstSeen:       s.firstSeen,
 				LastSeen:        s.lastSeen,
@@ -325,13 +352,23 @@ func (ing *Ingester) upsertAccounts(reqs []*db.RequestEvent, rls []*db.RateLimit
 				Country:         s.country,
 				ASN:             s.asn,
 				Status:          "active",
-			}
-			if err := ing.db.UpsertIPAccount(acct); err != nil {
-				return err
-			}
+			})
 		}
 	}
-	return nil
+
+	// Write all account roll-ups in one transaction: one commit instead of
+	// one per IP, and a single short write-lock window.
+	tx, err := ing.db.Begin()
+	if err != nil {
+		return fmt.Errorf("upsert accounts begin tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, acct := range accounts {
+		if err := db.UpsertIPAccountTx(tx, acct); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // ---------------------------------------------------------------------------

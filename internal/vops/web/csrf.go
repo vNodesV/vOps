@@ -79,7 +79,11 @@ func clearCSRFCookie(w http.ResponseWriter, r *http.Request) {
 // On safe-method requests where the cookie is absent (e.g. a user whose session
 // pre-dates this middleware), a new token is silently issued so that subsequent
 // mutations succeed without requiring a re-login.
-func withCSRF(next http.Handler, basePath string) http.Handler {
+//
+// Requests presenting a valid X-API-Key are exempt: machine-to-machine clients
+// (vProx ingest) have no browser session or CSRF cookie. The key is validated
+// here via apiKeyValid (and again by requireIngestAuth downstream).
+func withCSRF(next http.Handler, basePath string, apiKeyValid func(string) bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodGet, http.MethodHead, http.MethodOptions:
@@ -97,6 +101,17 @@ func withCSRF(next http.Handler, basePath string) http.Handler {
 		if r.URL.Path == "/login" || (basePath != "" && r.URL.Path == basePath+"/login") {
 			next.ServeHTTP(w, r)
 			return
+		}
+
+		// Machine-to-machine ingest requests carrying a valid API key have no
+		// CSRF cookie; requireIngestAuth validates the key again downstream.
+		// Restricted to the ingest routes so other endpoints always enforce CSRF.
+		ingestPath := strings.TrimPrefix(r.URL.Path, basePath)
+		if strings.HasPrefix(ingestPath, "/api/v1/ingest") {
+			if key := strings.TrimSpace(r.Header.Get("X-API-Key")); key != "" && apiKeyValid != nil && apiKeyValid(key) {
+				next.ServeHTTP(w, r)
+				return
+			}
 		}
 
 		cookie, err := r.Cookie(csrfCookieName)

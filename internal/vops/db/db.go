@@ -24,14 +24,14 @@ func Open(path string) (*DB, error) {
 
 	// modernc.org/sqlite applies PRAGMAs via repeated "_pragma=name(value)"
 	// query params. mattn-style "_journal_mode=..." params are silently ignored.
-	dsn := path + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=cache_size(-64000)&_pragma=foreign_keys(on)"
+	dsn := path + "?_pragma=busy_timeout(30000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=cache_size(-64000)&_pragma=foreign_keys(on)"
 	sqlDB, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("db: open %s: %w", path, err)
 	}
 
 	// WAL mode allows concurrent readers; allow up to 10 connections.
-	// _busy_timeout=5000 handles the rare write-write contention case.
+	// busy_timeout=30000 covers long-running ingest writes against other writers.
 	sqlDB.SetMaxOpenConns(10)
 	sqlDB.SetMaxIdleConns(5)
 

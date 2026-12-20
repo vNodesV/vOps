@@ -40,8 +40,8 @@ func TestPragmasApplied(t *testing.T) {
 	if err := d.QueryRow("PRAGMA busy_timeout").Scan(&bt); err != nil {
 		t.Fatalf("busy_timeout: %v", err)
 	}
-	if bt != 5000 {
-		t.Errorf("busy_timeout = %d, want 5000", bt)
+	if bt != 30000 {
+		t.Errorf("busy_timeout = %d, want 30000", bt)
 	}
 }
 
