@@ -141,11 +141,11 @@ func TestHourlyRollupsAndRangeCharts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("requests 24h: %v", err)
 	}
-	if len(s24.Labels) != 24 || len(s24.Series) != 1 {
+	if len(s24.Labels) != 24 || len(s24.Series) != 2 {
 		t.Fatalf("requests 24h shape: labels=%d series=%d", len(s24.Labels), len(s24.Series))
 	}
-	if s24.Series[0].Values[23] != 3 {
-		t.Errorf("requests 24h last bucket: new=%v, want 3", s24.Series[0].Values[23])
+	if s24.Series[0].Values[23] != 3 || s24.Series[1].Values[23] != 3 {
+		t.Errorf("requests 24h last bucket: new=%v total=%v, want 3/3", s24.Series[0].Values[23], s24.Series[1].Values[23])
 	}
 
 	s1h, err := d.ChartRequestsLastHour()
@@ -156,19 +156,19 @@ func TestHourlyRollupsAndRangeCharts(t *testing.T) {
 	for _, v := range s1h.Series[0].Values {
 		sum1h += v
 	}
-	if len(s1h.Labels) != 12 || len(s1h.Series) != 1 || sum1h != 3 {
-		t.Errorf("requests 1h: labels=%d series=%d sum=%v, want 12/1/3", len(s1h.Labels), len(s1h.Series), sum1h)
+	if len(s1h.Labels) != 12 || len(s1h.Series) != 2 || sum1h != 3 || s1h.Series[1].Values[11] != 3 {
+		t.Errorf("requests 1h: labels=%d series=%d sum=%v total=%v, want 12/2/3/3", len(s1h.Labels), len(s1h.Series), sum1h, s1h.Series[1].Values[11])
 	}
 
 	ips24, err := d.ChartIPsLast24h()
 	if err != nil {
 		t.Fatalf("ips 24h: %v", err)
 	}
-	if len(ips24.Series) != 1 {
-		t.Errorf("ips 24h series count = %d, want 1", len(ips24.Series))
+	if len(ips24.Series) != 2 {
+		t.Errorf("ips 24h series count = %d, want 2", len(ips24.Series))
 	}
-	if ips24.Series[0].Values[23] != 1 {
-		t.Errorf("ips 24h last bucket: new=%v, want 1", ips24.Series[0].Values[23])
+	if ips24.Series[0].Values[23] != 1 || ips24.Series[1].Values[23] != 1 {
+		t.Errorf("ips 24h last bucket: new=%v total=%v, want 1/1", ips24.Series[0].Values[23], ips24.Series[1].Values[23])
 	}
 
 	ips1h, err := d.ChartIPsLastHour()
@@ -179,8 +179,8 @@ func TestHourlyRollupsAndRangeCharts(t *testing.T) {
 	for _, v := range ips1h.Series[0].Values {
 		ipsSum += v
 	}
-	if len(ips1h.Series) != 1 || ipsSum != 1 {
-		t.Errorf("ips 1h: series=%d sum=%v, want 1/1", len(ips1h.Series), ipsSum)
+	if len(ips1h.Series) != 2 || ipsSum != 1 || ips1h.Series[1].Values[11] != 1 {
+		t.Errorf("ips 1h: series=%d sum=%v total=%v, want 2/1/1", len(ips1h.Series), ipsSum, ips1h.Series[1].Values[11])
 	}
 
 	if err := d.BackfillHourly(2); err != nil {

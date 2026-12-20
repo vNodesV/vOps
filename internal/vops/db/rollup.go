@@ -949,14 +949,20 @@ func (d *DB) ChartRequestsLast24h() (*ChartSeries, error) {
 	}
 	labels := make([]string, len(keys))
 	newVals := make([]float64, len(keys))
+	totalVals := make([]float64, len(keys))
+	var run float64
 	for i, key := range keys {
 		labels[i] = hourKeyLabel(key)
-		newVals[i] = byHour[key]
+		v := byHour[key]
+		newVals[i] = v
+		run += v
+		totalVals[i] = run
 	}
 	return &ChartSeries{
 		Labels: labels,
 		Series: []SeriesLine{
 			{Name: "New Requests", Color: chartColors[0], Values: newVals},
+			{Name: "Total Requests", Color: chartColors[1], Values: totalVals},
 		},
 	}, nil
 }
@@ -1006,10 +1012,17 @@ func (d *DB) ChartRequestsLastHour() (*ChartSeries, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	totalVals := make([]float64, len(buckets))
+	var run float64
+	for i, v := range buckets {
+		run += v
+		totalVals[i] = run
+	}
 	return &ChartSeries{
 		Labels: rangeBucketLabels(start),
 		Series: []SeriesLine{
 			{Name: "New Requests", Color: chartColors[0], Values: buckets},
+			{Name: "Total Requests", Color: chartColors[1], Values: totalVals},
 		},
 	}, nil
 }
@@ -1039,14 +1052,20 @@ func (d *DB) ChartIPsLast24h() (*ChartSeries, error) {
 	}
 	labels := make([]string, len(keys))
 	newVals := make([]float64, len(keys))
+	totalVals := make([]float64, len(keys))
+	var run float64
 	for i, key := range keys {
 		labels[i] = hourKeyLabel(key)
-		newVals[i] = byHour[key]
+		v := byHour[key]
+		newVals[i] = v
+		run += v
+		totalVals[i] = run
 	}
 	return &ChartSeries{
 		Labels: labels,
 		Series: []SeriesLine{
 			{Name: "New IPs", Color: chartColors[0], Values: newVals},
+			{Name: "Total IPs", Color: chartColors[1], Values: totalVals},
 		},
 	}, nil
 }
@@ -1080,10 +1099,17 @@ func (d *DB) ChartIPsLastHour() (*ChartSeries, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	totalVals := make([]float64, len(buckets))
+	var run float64
+	for i, v := range buckets {
+		run += v
+		totalVals[i] = run
+	}
 	return &ChartSeries{
 		Labels: rangeBucketLabels(start),
 		Series: []SeriesLine{
 			{Name: "New IPs", Color: chartColors[0], Values: buckets},
+			{Name: "Total IPs", Color: chartColors[1], Values: totalVals},
 		},
 	}, nil
 }
