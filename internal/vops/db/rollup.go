@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -67,12 +68,12 @@ func (d *DB) RebuildDay(day string) error {
 
 	// One indexed range scan for all request dimensions.
 	rows, err := tx.Query(`
-		SELECT COALESCE(NULLIF(status,''),'0') AS status,
+		SELECT UPPER(COALESCE(NULLIF(status,''),'(none)')) AS status,
 		       COALESCE(NULLIF(host,''),'(none)') AS host,
 		       COALESCE(NULLIF(country,''),'(unknown)') AS country,
 		       COALESCE(NULLIF(asn,''),'(unknown)') AS asn,
 		       COALESCE(NULLIF(method,''),'(none)') AS method,
-		       CASE WHEN lower(route) LIKE 'ws%' THEN 'ws' ELSE 'http' END AS proto,
+		       CASE WHEN lower(route) LIKE 'ws%' OR lower(route) = 'websocket' THEN 'ws' ELSE 'http' END AS proto,
 		       COUNT(*)
 		FROM request_events
 		WHERE ts >= ? AND ts < ?
@@ -98,6 +99,11 @@ func (d *DB) RebuildDay(day string) error {
 			rows.Close()
 			return fmt.Errorf("rollup: scan row: %w", err)
 		}
+		status = strings.ToUpper(status)
+		host = strings.ToUpper(host)
+		country = strings.ToUpper(country)
+		asn = strings.ToUpper(asn)
+		method = strings.ToUpper(method)
 		total += n
 		if proto == "ws" {
 			ws += n
