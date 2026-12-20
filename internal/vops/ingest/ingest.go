@@ -246,13 +246,39 @@ func (ing *Ingester) ingestCore(path string) error {
 
 	// --- Mark archive as ingested. ---
 	now := time.Now().UTC().Format(time.RFC3339)
-	return ing.db.MarkArchiveIngested(&db.IngestedArchive{
+	if err := ing.db.MarkArchiveIngested(&db.IngestedArchive{
 		Filename:       name,
 		IngestedAt:     now,
 		RequestCount:   int64(len(requests)),
 		RatelimitCount: int64(len(ratelimits)),
 		SizeBytes:      sizeBytes,
-	})
+	}); err != nil {
+		return err
+	}
+
+	// --- Refresh dashboard rollups for every day touched by this archive. ---
+	days := map[string]bool{}
+	collect := func(ts string) {
+		if len(ts) >= 10 {
+			days[ts[:10]] = true
+		}
+	}
+	for _, e := range requests {
+		collect(e.Ts)
+	}
+	for _, e := range ratelimits {
+		collect(e.Ts)
+	}
+	dayList := make([]string, 0, len(days))
+	for d := range days {
+		dayList = append(dayList, d)
+	}
+	if len(dayList) > 0 {
+		if err := ing.db.RebuildDays(dayList); err != nil {
+			return fmt.Errorf("rollup %s: %w", name, err)
+		}
+	}
+	return nil
 }
 
 // ---------------------------------------------------------------------------

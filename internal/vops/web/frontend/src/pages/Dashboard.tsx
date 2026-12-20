@@ -1,17 +1,24 @@
 import { useState, Fragment } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import {
   LineChart,
   Line,
+  BarChart,
+  Bar,
+  PieChart,
+  Pie,
+  Cell,
   XAxis,
   YAxis,
   Tooltip,
+  Legend,
   ResponsiveContainer,
   CartesianGrid,
 } from 'recharts';
 import { getStats, getChart, getFleetChains, triggerBackupAndIngest, getIngestStats, getVMStatus, vmUpgradeURL, getVMHistory, getUnits } from '../api';
-import type { Stats, ChartSeries, VMStatus, VMMetricPoint, CosmosUnitWithStatus } from '../api/types';
+import type { Stats, ChartSeries, ChartPoint, VMStatus, VMMetricPoint, CosmosUnitWithStatus } from '../api/types';
 import StatCard from '../components/StatCard';
 import Badge from '../components/Badge';
 import Spinner from '../components/Spinner';
@@ -88,46 +95,86 @@ function toRechartsData(cs: ChartSeries): Array<Record<string, string | number>>
 
 /* ── Chart Panel ─────────────────────────────────────────────── */
 
-function ChartPanel({ title, queryKey, chartType }: { title: string; queryKey: string; chartType: string }) {
+type ChartKind = 'line' | 'bar' | 'pie';
+interface ChartDef { key: string; label: string; kind: ChartKind; }
+
+const TRAFFIC_CHARTS: ChartDef[] = [
+  { key: 'requests_over_time', label: 'Requests over time', kind: 'line' },
+  { key: 'ratelimits_by_reason', label: 'Rate-limit events by reason', kind: 'line' },
+  { key: 'traffic_by_host', label: 'Traffic by host', kind: 'line' },
+  { key: 'outcome_over_time', label: 'Outcomes over time', kind: 'line' },
+  { key: 'method_mix', label: 'HTTP method mix', kind: 'line' },
+  { key: 'ws_vs_http', label: 'WebSocket vs HTTP', kind: 'line' },
+  { key: 'top_countries_over_time', label: 'Top countries over time', kind: 'line' },
+  { key: 'endpoint_summary', label: 'Top endpoints', kind: 'bar' },
+  { key: 'top_asns_by_requests', label: 'Top ASNs by requests', kind: 'bar' },
+  { key: 'ratelimits_by_hour', label: 'Rate-limits by hour', kind: 'bar' },
+  { key: 'status_breakdown', label: 'Outcome breakdown', kind: 'pie' },
+  { key: 'top_ips_by_requests', label: 'Top IPs by requests', kind: 'bar' },
+];
+
+const IP_CHARTS: ChartDef[] = [
+  { key: 'ips_over_time', label: 'IPs over time', kind: 'line' },
+  { key: 'new_ips_by_country', label: 'New IPs by country', kind: 'line' },
+  { key: 'blocked_over_time', label: 'Blocked IPs over time', kind: 'line' },
+  { key: 'threat_distribution', label: 'Threat score distribution', kind: 'bar' },
+  { key: 'abuse_distribution', label: 'Abuse score distribution', kind: 'bar' },
+  { key: 'top_asns_by_ips', label: 'Top ASNs by IP count', kind: 'bar' },
+  { key: 'intel_coverage', label: 'Intel coverage', kind: 'pie' },
+  { key: 'port_exposure', label: 'Open-port exposure', kind: 'bar' },
+  { key: 'protocol_mix', label: 'Protocol mix', kind: 'pie' },
+  { key: 'country_distribution', label: 'Country distribution', kind: 'pie' },
+  { key: 'osint_freshness', label: 'OSINT freshness', kind: 'bar' },
+  { key: 'ratelimit_reasons', label: 'Rate-limit reasons', kind: 'bar' },
+];
+
+const PIE_COLORS = ['#4e8cf7', '#f97316', '#22c55e', '#a855f7', '#ef4444', '#eab308', '#06b6d4', '#ec4899'];
+
+function isChartSeries(d: unknown): d is ChartSeries {
+  return !!d && typeof d === 'object' && Array.isArray((d as ChartSeries).labels);
+}
+function isChartPoints(d: unknown): d is ChartPoint[] {
+  return Array.isArray(d) && (d.length === 0 || (typeof d[0] === 'object' && d[0] !== null && 'label' in d[0]));
+}
+
+const shortLabel = (v: string) => (v.length > 18 ? v.slice(0, 16) + '…' : v);
+
+function ChartPanel({ charts, defaultKey }: { charts: ChartDef[]; defaultKey: string }) {
+  const [chartKey, setChartKey] = useState(defaultKey);
+  const [days, setDays] = useState(30);
+  const def = charts.find((c) => c.key === chartKey) ?? charts[0];
+
   const { data, isLoading, isError } = useQuery({
-    queryKey: [queryKey],
-    queryFn: () => getChart(chartType, 30) as Promise<ChartSeries>,
+    queryKey: ['chart', def.key, days],
+    queryFn: () => getChart(def.key, days),
     refetchInterval: 65_000,
   });
 
-  if (isLoading) return <Spinner label={`Loading ${title}`} />;
-  if (isError || !data || !('labels' in data) || !Array.isArray((data as ChartSeries).labels)) {
-    return (
+  const selectStyle: CSSProperties = {
+    background: 'var(--vn-surface-2)',
+    color: 'var(--vn-text)',
+    border: '1px solid var(--vn-border)',
+    borderRadius: 'var(--vn-radius)',
+    fontSize: '0.75rem',
+    padding: '0.2rem 0.4rem',
+  };
+
+  let body: ReactNode;
+  if (isLoading) {
+    body = <Spinner label={`Loading ${def.label}`} />;
+  } else if (isError || !data || (def.kind === 'line' && !isChartSeries(data)) || (def.kind !== 'line' && !isChartPoints(data))) {
+    body = (
       <div className="flex items-center justify-center h-[250px] text-sm" style={{ color: 'var(--vn-text-muted)' }}>
         No chart data available
       </div>
     );
-  }
-
-  const rechartsData = toRechartsData(data);
-
-  return (
-    <div>
-      {title && (
-        <h3 className="text-sm font-medium mb-3" style={{ color: 'var(--vn-text-muted)' }}>
-          {title}
-        </h3>
-      )}
+  } else if (def.kind === 'line' && isChartSeries(data)) {
+    body = (
       <ResponsiveContainer width="100%" height={250}>
-        <LineChart data={rechartsData}>
+        <LineChart data={toRechartsData(data)}>
           <CartesianGrid strokeDasharray="3 3" stroke="var(--vn-border)" />
-          <XAxis
-            dataKey="label"
-            tick={{ fontSize: 11, fill: 'var(--vn-text-subtle)' }}
-            tickLine={false}
-            axisLine={{ stroke: 'var(--vn-border)' }}
-          />
-          <YAxis
-            tick={{ fontSize: 11, fill: 'var(--vn-text-subtle)' }}
-            tickLine={false}
-            axisLine={false}
-            width={50}
-          />
+          <XAxis dataKey="label" tick={{ fontSize: 11, fill: 'var(--vn-text-subtle)' }} tickLine={false} axisLine={{ stroke: 'var(--vn-border)' }} />
+          <YAxis tick={{ fontSize: 11, fill: 'var(--vn-text-subtle)' }} tickLine={false} axisLine={false} width={50} />
           <Tooltip
             contentStyle={{
               backgroundColor: 'var(--vn-surface)',
@@ -136,24 +183,77 @@ function ChartPanel({ title, queryKey, chartType }: { title: string; queryKey: s
               fontSize: 12,
             }}
           />
+          <Legend wrapperStyle={{ fontSize: 11 }} />
           {(data.series ?? []).map((s) => (
-            <Line
-              key={s.name}
-              type="monotone"
-              dataKey={s.name}
-              stroke={s.color || 'var(--vn-primary)'}
-              strokeWidth={2}
-              dot={false}
-              activeDot={{ r: 3 }}
-            />
+            <Line key={s.name} type="monotone" dataKey={s.name} stroke={s.color || 'var(--vn-primary)'} strokeWidth={2} dot={false} activeDot={{ r: 3 }} />
           ))}
         </LineChart>
       </ResponsiveContainer>
+    );
+  } else if (def.kind === 'bar' && isChartPoints(data)) {
+    body = (
+      <ResponsiveContainer width="100%" height={250}>
+        <BarChart data={data.map((p) => ({ label: shortLabel(String(p.label)), value: p.value }))}>
+          <CartesianGrid strokeDasharray="3 3" stroke="var(--vn-border)" />
+          <XAxis dataKey="label" tick={{ fontSize: 10, fill: 'var(--vn-text-subtle)' }} tickLine={false} axisLine={{ stroke: 'var(--vn-border)' }} interval={0} angle={-25} textAnchor="end" height={55} />
+          <YAxis tick={{ fontSize: 11, fill: 'var(--vn-text-subtle)' }} tickLine={false} axisLine={false} width={50} />
+          <Tooltip
+            contentStyle={{
+              backgroundColor: 'var(--vn-surface)',
+              border: '1px solid var(--vn-border)',
+              borderRadius: 'var(--vn-radius)',
+              fontSize: 12,
+            }}
+          />
+          <Bar dataKey="value" fill="#4e8cf7" radius={[3, 3, 0, 0]} />
+        </BarChart>
+      </ResponsiveContainer>
+    );
+  } else {
+    const points = data as ChartPoint[];
+    body = (
+      <ResponsiveContainer width="100%" height={250}>
+        <PieChart>
+          <Pie data={points.map((p) => ({ name: shortLabel(String(p.label)), value: p.value }))} dataKey="value" nameKey="name" cx="50%" cy="50%" outerRadius={85} label={false}>
+            {points.map((_, i) => (
+              <Cell key={i} fill={PIE_COLORS[i % PIE_COLORS.length]} />
+            ))}
+          </Pie>
+          <Tooltip
+            contentStyle={{
+              backgroundColor: 'var(--vn-surface)',
+              border: '1px solid var(--vn-border)',
+              borderRadius: 'var(--vn-radius)',
+              fontSize: 12,
+            }}
+          />
+          <Legend wrapperStyle={{ fontSize: 11 }} />
+        </PieChart>
+      </ResponsiveContainer>
+    );
+  }
+
+  return (
+    <div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.75rem' }}>
+        <h3 className="text-sm font-medium" style={{ color: 'var(--vn-text-muted)', flex: 1 }}>
+          {def.label}
+        </h3>
+        <select aria-label="Chart type" value={chartKey} onChange={(e) => setChartKey(e.target.value)} style={selectStyle}>
+          {charts.map((c) => (
+            <option key={c.key} value={c.key}>{c.label}</option>
+          ))}
+        </select>
+        <select aria-label="Time range" value={days} onChange={(e) => setDays(Number(e.target.value))} style={selectStyle}>
+          <option value={7}>7d</option>
+          <option value={30}>30d</option>
+          <option value={90}>90d</option>
+        </select>
+      </div>
+      {body}
     </div>
   );
 }
-
-
 
 /* ── Fleet Table ─────────────────────────────────────────────── */
 
@@ -1255,10 +1355,10 @@ export default function DashboardPage() {
       {/* Charts — OG 2 */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="card">
-          <ChartPanel title="Requests over Time (30d)" queryKey="chart-requests" chartType="requests_over_time" />
+          <ChartPanel charts={TRAFFIC_CHARTS} defaultKey="requests_over_time" />
         </div>
         <div className="card">
-          <ChartPanel title="IPs over Time (30d)" queryKey="chart-ips" chartType="ips_over_time" />
+          <ChartPanel charts={IP_CHARTS} defaultKey="ips_over_time" />
         </div>
       </div>
 

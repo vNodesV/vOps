@@ -459,6 +459,13 @@ func cmdStart(f flags) int {
 		watcher.Start()
 	}
 
+	// Dashboard chart rollups: rebuild any missing days in the background.
+	go func() {
+		if err := database.BackfillRollup(90); err != nil {
+			fmt.Fprintf(os.Stderr, "vops: rollup backfill: %v\n", err)
+		}
+	}()
+
 	// Fleet module — initialize from config/infra/*.toml and chain [management] sections.
 	// VM registry is sourced from:
 	//   1) config/vprox/nodes/*.toml + config/infra/*.toml (preferred)

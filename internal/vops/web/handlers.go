@@ -417,76 +417,93 @@ func (s *Server) handleAPIStats(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) handleAPIChart(w http.ResponseWriter, r *http.Request) {
 	chartType := r.URL.Query().Get("type")
-	daysStr := r.URL.Query().Get("days")
 	days := 30
-	if d, err := strconv.Atoi(daysStr); err == nil && d > 0 && d <= 365 {
+	if d, err := strconv.Atoi(r.URL.Query().Get("days")); err == nil && d > 0 && d <= 365 {
 		days = d
 	}
 
-	// Multi-series types return ChartSeries instead of []ChartPoint.
+	// Multi-series time charts.
+	var seriesFn func(int) (*db.ChartSeries, error)
 	switch chartType {
-	case "ips_over_time":
-		series, err := s.db.IPsOverTimeMulti(days)
-		if err != nil {
-			logging.Print("ERR", "web", "internal error", logging.F("err", err))
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
-			return
-		}
-		writeJSON(w, http.StatusOK, series)
-		return
 	case "requests_over_time":
-		series, err := s.db.RequestsOverTimeMulti(days)
+		seriesFn = s.db.ChartRequestsOverTime
+	case "ratelimits_by_reason":
+		seriesFn = s.db.ChartRatelimitsByReason
+	case "traffic_by_host":
+		seriesFn = s.db.ChartTrafficByHost
+	case "outcome_over_time":
+		seriesFn = s.db.ChartOutcomeOverTime
+	case "method_mix":
+		seriesFn = s.db.ChartMethodMix
+	case "ws_vs_http":
+		seriesFn = s.db.ChartWSvsHTTP
+	case "top_countries_over_time":
+		seriesFn = s.db.ChartTopCountriesOverTime
+	case "ips_over_time":
+		seriesFn = s.db.IPsOverTimeMulti
+	case "new_ips_by_country":
+		seriesFn = s.db.ChartNewIPsByCountry
+	case "blocked_over_time":
+		seriesFn = s.db.ChartBlockedOverTime
+	}
+	if seriesFn != nil {
+		series, err := seriesFn(days)
 		if err != nil {
 			logging.Print("ERR", "web", "internal error", logging.F("err", err))
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 			return
 		}
 		writeJSON(w, http.StatusOK, series)
-		return
-	case "endpoint_summary":
-		stats, err := s.db.EndpointSummary(30)
-		if err != nil {
-			logging.Print("ERR", "web", "internal error", logging.F("err", err))
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
-			return
-		}
-		if stats == nil {
-			stats = []db.EndpointStat{}
-		}
-		writeJSON(w, http.StatusOK, stats)
 		return
 	}
 
-	var (
-		points []db.ChartPoint
-		err    error
-	)
+	// Categorical / bar / pie charts.
+	var pointsFn func() ([]db.ChartPoint, error)
 	switch chartType {
-	case "ratelimits_over_time":
-		points, err = s.db.RateLimitsOverTime(days)
-	case "top_countries":
-		points, err = s.db.TopCountries(10)
+	case "endpoint_summary":
+		pointsFn = func() ([]db.ChartPoint, error) { return s.db.ChartEndpointSummary(days) }
+	case "top_asns_by_requests":
+		pointsFn = func() ([]db.ChartPoint, error) { return s.db.ChartTopASNsByRequests(days) }
+	case "ratelimits_by_hour":
+		pointsFn = func() ([]db.ChartPoint, error) { return s.db.ChartRateLimitsByHour(days) }
 	case "status_breakdown":
-		points, err = s.db.StatusBreakdown()
-	case "threat_distribution":
-		points, err = s.db.ThreatDistribution()
+		pointsFn = func() ([]db.ChartPoint, error) { return s.db.ChartStatusBreakdown(days) }
+	case "ratelimit_reasons":
+		pointsFn = func() ([]db.ChartPoint, error) { return s.db.ChartRatelimitReasons(days) }
 	case "top_ips_by_requests":
-		points, err = s.db.TopIPsByRequests(10)
-	case "requests_by_country":
-		points, err = s.db.RequestsByCountry(10)
-	default:
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown chart type"})
+		pointsFn = s.db.ChartTopIPsByRequests
+	case "threat_distribution":
+		pointsFn = s.db.ChartThreatDistribution
+	case "abuse_distribution":
+		pointsFn = s.db.ChartAbuseDistribution
+	case "top_asns_by_ips":
+		pointsFn = func() ([]db.ChartPoint, error) { return s.db.ChartTopASNsByIPs(10) }
+	case "intel_coverage":
+		pointsFn = s.db.ChartIntelCoverage
+	case "port_exposure":
+		pointsFn = func() ([]db.ChartPoint, error) { return s.db.ChartPortExposure(10) }
+	case "protocol_mix":
+		pointsFn = s.db.ChartProtocolMix
+	case "country_distribution":
+		pointsFn = func() ([]db.ChartPoint, error) { return s.db.ChartCountryDistribution(10) }
+	case "osint_freshness":
+		pointsFn = s.db.ChartOSINTFreshness
+	}
+	if pointsFn != nil {
+		points, err := pointsFn()
+		if err != nil {
+			logging.Print("ERR", "web", "internal error", logging.F("err", err))
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
+			return
+		}
+		if points == nil {
+			points = []db.ChartPoint{}
+		}
+		writeJSON(w, http.StatusOK, points)
 		return
 	}
-	if err != nil {
-		logging.Print("ERR", "web", "internal error", logging.F("err", err))
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
-		return
-	}
-	if points == nil {
-		points = []db.ChartPoint{}
-	}
-	writeJSON(w, http.StatusOK, points)
+
+	writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown chart type"})
 }
 
 // ---------------------------------------------------------------------------
