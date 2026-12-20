@@ -91,7 +91,7 @@ func (s *Server) handleUnitLogStream(w http.ResponseWriter, r *http.Request) {
 		if jumpPort == 0 {
 			jumpPort = 22
 		}
-		client, err = fleetssh.DialViaProxy(jumpAddr, jumpPort, jp.User, jp.SSHKeyPath, "",
+		client, err = fleetssh.DialViaProxy(jumpAddr, jumpPort, jp.User, jp.SSHKeyPath, jp.KnownHostsPath,
 			vm.Host, vm.Port, vm.User, vm.KeyPath, vm.KnownHostsPath)
 	} else {
 		client, err = fleetssh.Dial(vm.Host, vm.Port, vm.User, vm.KeyPath, vm.KnownHostsPath)
@@ -238,7 +238,7 @@ func (s *Server) handleUnitDeploy(w http.ResponseWriter, r *http.Request) {
 		if jumpPort == 0 {
 			jumpPort = 22
 		}
-		client, err = fleetssh.DialViaProxy(jumpAddr, jumpPort, jp.User, jp.SSHKeyPath, "",
+		client, err = fleetssh.DialViaProxy(jumpAddr, jumpPort, jp.User, jp.SSHKeyPath, jp.KnownHostsPath,
 			vm.Host, vm.Port, vm.User, vm.KeyPath, vm.KnownHostsPath)
 	} else {
 		client, err = fleetssh.Dial(vm.Host, vm.Port, vm.User, vm.KeyPath, vm.KnownHostsPath)

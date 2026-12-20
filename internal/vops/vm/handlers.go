@@ -98,6 +98,7 @@ func (h *Handlers) HandleListDomains(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": fmt.Sprintf("ssh: %v", err)})
 		return
 	}
+	defer client.Close()
 	domains, err := ListDomains(client)
 	if err != nil {
 		logging.Print("ERR", "vm", "ListDomains failed", logging.F("host", hostName), logging.F("err", err))
@@ -134,6 +135,7 @@ func (h *Handlers) HandleDomainAction(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": fmt.Sprintf("ssh: %v", err)})
 		return
 	}
+	defer client.Close()
 	out, err := DomainAction(client, domainName, req.Action)
 	if err != nil {
 		logging.Print("ERR", "vm", "DomainAction failed", logging.F("host", hostName), logging.F("domain", domainName), logging.F("err", err))
@@ -160,6 +162,7 @@ func (h *Handlers) HandleDomainStats(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": fmt.Sprintf("ssh: %v", err)})
 		return
 	}
+	defer client.Close()
 	stats, err := DomainStats(client, domainName)
 	if err != nil {
 		logging.Print("ERR", "vm", "DomainStats failed", logging.F("host", hostName), logging.F("domain", domainName), logging.F("err", err))
@@ -184,6 +187,7 @@ func (h *Handlers) HandleListSnapshots(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": fmt.Sprintf("ssh: %v", err)})
 		return
 	}
+	defer client.Close()
 	snaps, err := ListSnapshots(client, domainName)
 	if err != nil {
 		logging.Print("ERR", "vm", "ListSnapshots failed", logging.F("host", hostName), logging.F("domain", domainName), logging.F("err", err))
@@ -220,6 +224,7 @@ func (h *Handlers) HandleCreateSnapshot(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": fmt.Sprintf("ssh: %v", err)})
 		return
 	}
+	defer client.Close()
 	if err := CreateSnapshot(client, domainName, req.Name); err != nil {
 		logging.Print("ERR", "vm", "CreateSnapshot failed", logging.F("host", hostName), logging.F("domain", domainName), logging.F("err", err))
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
@@ -243,6 +248,7 @@ func (h *Handlers) HandleRevertSnapshot(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": fmt.Sprintf("ssh: %v", err)})
 		return
 	}
+	defer client.Close()
 	if err := RevertSnapshot(client, domainName, snapName); err != nil {
 		logging.Print("ERR", "vm", "RevertSnapshot failed", logging.F("host", hostName), logging.F("domain", domainName), logging.F("snap", snapName), logging.F("err", err))
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
@@ -266,6 +272,7 @@ func (h *Handlers) HandleDeleteSnapshot(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": fmt.Sprintf("ssh: %v", err)})
 		return
 	}
+	defer client.Close()
 	if err := DeleteSnapshot(client, domainName, snapName); err != nil {
 		logging.Print("ERR", "vm", "DeleteSnapshot failed", logging.F("host", hostName), logging.F("domain", domainName), logging.F("snap", snapName), logging.F("err", err))
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
@@ -290,6 +297,7 @@ func (h *Handlers) findHost(name string) (HostInfo, error) {
 			return HostInfo{
 				Name:       host.Name,
 				LanIP:      host.LanIP,
+				VRackIP:    host.VRackIP,
 				Datacenter: host.Datacenter,
 				User:       user,
 				SSHKeyPath: host.SSHKeyPath, // per-host key; falls back to h.sshKeyPath in dialHost
@@ -321,6 +329,7 @@ func (h *Handlers) HandleListNetworks(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": fmt.Sprintf("ssh: %v", err)})
 		return
 	}
+	defer client.Close()
 	nets, err := ListNetworks(client)
 	if err != nil {
 		logging.Print("ERR", "vm", "ListNetworks failed", logging.F("host", hostName), logging.F("err", err))
@@ -348,6 +357,7 @@ func (h *Handlers) HandleDomainInterfaces(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": fmt.Sprintf("ssh: %v", err)})
 		return
 	}
+	defer client.Close()
 	ifaces, err := ListDomainInterfaces(client, domainName)
 	if err != nil {
 		logging.Print("ERR", "vm", "ListDomainInterfaces failed", logging.F("host", hostName), logging.F("domain", domainName), logging.F("err", err))
@@ -385,6 +395,7 @@ func (h *Handlers) HandleDeleteDomain(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": fmt.Sprintf("ssh: %v", err)})
 		return
 	}
+	defer client.Close()
 
 	opts := UndefineOpts{DeleteStorage: req.DeleteStorage, Pool: req.Pool}
 	opErr := UndefineVM(client, domainName, opts)
@@ -434,6 +445,7 @@ func (h *Handlers) HandleResizeDomain(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": fmt.Sprintf("ssh: %v", err)})
 		return
 	}
+	defer client.Close()
 
 	var opErr error
 	if req.MemoryMiB > 0 {
@@ -508,6 +520,7 @@ func (h *Handlers) HandleCreateDomain(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": fmt.Sprintf("ssh: %v", err)})
 		return
 	}
+	defer client.Close()
 
 	var opErr error
 	switch req.Mode {
@@ -595,6 +608,7 @@ func (h *Handlers) HandleListDisks(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": fmt.Sprintf("ssh: %v", err)})
 		return
 	}
+	defer client.Close()
 	disks, err := ListDomainDisks(client, domainName)
 	if err != nil {
 		logging.Print("ERR", "vm", "ListDomainDisks failed", logging.F("host", hostName), logging.F("domain", domainName), logging.F("err", err))
@@ -632,6 +646,7 @@ func (h *Handlers) HandleResizeDisk(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": fmt.Sprintf("ssh: %v", err)})
 		return
 	}
+	defer client.Close()
 	opErr := ResizeDisk(client, domainName, req.Target, req.SizeGB)
 	actor, _ := r.Context().Value(ctxkeys.Actor).(string)
 	if actor == "" {
@@ -661,6 +676,7 @@ func (h *Handlers) HandleGuestAgent(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": fmt.Sprintf("ssh: %v", err)})
 		return
 	}
+	defer client.Close()
 	present, err := CheckGuestAgent(client, domainName)
 	if err != nil {
 		logging.Print("ERR", "vm", "CheckGuestAgent failed", logging.F("host", hostName), logging.F("domain", domainName), logging.F("err", err))
@@ -711,26 +727,46 @@ func (h *Handlers) HandleInstallGuestAgent(w http.ResponseWriter, r *http.Reques
 		flusher.Flush()
 	}
 
-	dialAddr := vmCfg.LanIP
-	if dialAddr == "" {
-		dialAddr = vmCfg.Host
+	keyPath := vmCfg.KeyPath
+	if keyPath == "" {
+		keyPath = h.sshKeyPath
+	}
+	knownHosts := vmCfg.KnownHostsPath
+	if knownHosts == "" {
+		knownHosts = h.knownHosts
 	}
 	port := vmCfg.Port
 	if port == 0 {
 		port = 22
 	}
-	keyPath := vmCfg.KeyPath
-	if keyPath == "" {
-		keyPath = h.sshKeyPath
-	}
 
-	client, err := fleetssh.Dial(dialAddr, port, vmCfg.User, keyPath, h.knownHosts)
+	var client *fleetssh.Client
+	var err error
+	if jp := cfg.ResolveProxyJump(vmCfg); jp != nil {
+		jumpAddr := jp.VRackIP
+		if jumpAddr == "" {
+			jumpAddr = jp.LanIP
+		}
+		if jumpAddr == "" {
+			jumpAddr = jp.Name
+		}
+		jumpPort := jp.Port
+		if jumpPort == 0 {
+			jumpPort = 22
+		}
+		client, err = fleetssh.DialViaProxy(
+			jumpAddr, jumpPort, jp.User, jp.SSHKeyPath, jp.KnownHostsPath,
+			vmCfg.Host, port, vmCfg.User, keyPath, knownHosts,
+		)
+	} else {
+		client, err = fleetssh.Dial(vmCfg.Host, port, vmCfg.User, keyPath, knownHosts)
+	}
 	if err != nil {
-		sendEvent("error", fmt.Sprintf("ssh connect failed: %v", err))
+		sendEvent("error", "ssh connect failed")
 		return
 	}
 	defer client.Close()
-	sendEvent("connected", fmt.Sprintf("Connected to %s (%s)", domainName, dialAddr))
+	sendEvent("connected", fmt.Sprintf("Connected to %s (%s)", domainName, vmCfg.Host))
 
 	sendEvent("step", "Running apt update...")
 	if err := client.RunStream("sudo apt update -y 2>&1", "", func(line string) {
@@ -748,6 +784,9 @@ func (h *Handlers) HandleInstallGuestAgent(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	_, _ = client.Run("sudo systemctl enable qemu-guest-agent && sudo systemctl start qemu-guest-agent 2>&1")
+	if _, err := client.Run("sudo systemctl enable qemu-guest-agent && sudo systemctl start qemu-guest-agent 2>&1"); err != nil {
+		sendEvent("error", "qemu-guest-agent installed but failed to start; check systemctl status on the VM")
+		return
+	}
 	sendEvent("done", "qemu-guest-agent installed and started successfully.")
 }

@@ -611,7 +611,7 @@ func LoadFromInfraFiles(dir string) (*Config, error) {
 			// file's host has a VRackIP, VMs whose dial address shares the host's LAN
 			// /24 subnet are unreachable from other DCs without jumping through the host.
 			// Explicit proxy_jump_host always takes precedence over this heuristic.
-			if f.VMs[i].ProxyJumpParams == nil && f.Host.VRackIP != "" && f.Host.LanIP != "" {
+			if f.VMs[i].ProxyJumpHost == "" && f.Host.VRackIP != "" && f.Host.LanIP != "" {
 				if sameSubnet24(f.VMs[i].Host, f.Host.LanIP) {
 					h := f.Host
 					f.VMs[i].ProxyJumpParams = &h

@@ -102,7 +102,7 @@ func (s *Server) HandleVMShell(w http.ResponseWriter, r *http.Request) {
 		}
 		var dialErr error
 		sshClient, dialErr = fleetssh.DialViaProxy(
-			jumpAddr, jumpPort, jp.User, jp.SSHKeyPath, "",
+			jumpAddr, jumpPort, jp.User, jp.SSHKeyPath, jp.KnownHostsPath,
 			fleetVM.Host, fleetVM.Port, fleetVM.User, fleetVM.KeyPath, fleetVM.KnownHostsPath,
 		)
 		if dialErr != nil {

@@ -137,7 +137,10 @@ func (h *Handlers) HandleShell(w http.ResponseWriter, r *http.Request) {
 // dialHostRaw opens a raw *fleetssh.Client (not wrapped in the sshClient
 // interface) so the caller has access to Shell().
 func (h *Handlers) dialHostRaw(hi HostInfo) (*fleetssh.Client, error) {
-	addr := hi.LanIP
+	addr := hi.VRackIP
+	if addr == "" {
+		addr = hi.LanIP
+	}
 	if addr == "" {
 		addr = hi.Name
 	}

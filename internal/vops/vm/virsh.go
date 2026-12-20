@@ -38,6 +38,7 @@ type Snapshot struct {
 type HostInfo struct {
 	Name       string `json:"name"`
 	LanIP      string `json:"lan_ip,omitempty"`
+	VRackIP    string `json:"-"` // runtime-only; preferred for cross-DC dialing
 	Datacenter string `json:"datacenter,omitempty"`
 	User       string `json:"user,omitempty"`
 	// SSHKeyPath and Port are runtime-only: populated from the per-host config
@@ -49,6 +50,7 @@ type HostInfo struct {
 // sshClient is the subset of fleetssh.Client we need.
 type sshClient interface {
 	Run(cmd string) (string, error)
+	Close() error
 }
 
 // debugSSHClient wraps sshClient and emits a DebugEvent for every Run call.
@@ -71,6 +73,8 @@ func (d *debugSSHClient) Run(cmd string) (string, error) {
 	return out, err
 }
 
+func (d *debugSSHClient) Close() error { return d.inner.Close() }
+
 // dialFn is the SSH dial constructor — swappable for tests.
 var dialFn = func(host string, port int, user, keyPath, knownHosts string) (sshClient, error) {
 	return fleetssh.Dial(host, port, user, keyPath, knownHosts)
@@ -80,7 +84,10 @@ var dialFn = func(host string, port int, user, keyPath, knownHosts string) (sshC
 // Per-host SSHKeyPath and Port take precedence over the handler-level defaults.
 // When debug mode is active it wraps the client so every Run() is recorded.
 func (h *Handlers) dialHost(hi HostInfo) (sshClient, error) {
-	addr := hi.LanIP
+	addr := hi.VRackIP
+	if addr == "" {
+		addr = hi.LanIP
+	}
 	if addr == "" {
 		addr = hi.Name
 	}

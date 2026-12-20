@@ -34,7 +34,7 @@ func dialVM(vm config.VM) (*fleetssh.Client, error) {
 			jumpPort = 22
 		}
 		return fleetssh.DialViaProxy(
-			jumpAddr, jumpPort, jp.User, jp.SSHKeyPath, "",
+			jumpAddr, jumpPort, jp.User, jp.SSHKeyPath, jp.KnownHostsPath,
 			vm.Host, vm.Port, vm.User, vm.KeyPath, vm.KnownHostsPath,
 		)
 	}
