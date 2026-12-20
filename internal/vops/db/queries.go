@@ -874,8 +874,13 @@ func (d *DB) IPsOverTimeMulti(days int) (*ChartSeries, error) {
 WITH daily AS (
 SELECT date(first_seen) AS day, COUNT(*) AS n
 FROM ip_accounts GROUP BY day
+),
+cumul AS (
+SELECT day, n,
+SUM(n) OVER (ORDER BY day ROWS UNBOUNDED PRECEDING) AS total
+FROM daily
 )
-SELECT day, n FROM daily
+SELECT day, n, total FROM cumul
 WHERE day >= date('now', ?) ORDER BY day`
 	rows, err := d.Query(q, fmt.Sprintf("-%d days", days))
 	if err != nil {
@@ -885,14 +890,16 @@ WHERE day >= date('now', ?) ORDER BY day`
 
 	labels := make([]string, 0)
 	newVals := make([]float64, 0)
+	totalVals := make([]float64, 0)
 	for rows.Next() {
 		var day string
-		var n int64
-		if err := rows.Scan(&day, &n); err != nil {
+		var n, total int64
+		if err := rows.Scan(&day, &n, &total); err != nil {
 			return nil, fmt.Errorf("scan ips over time multi: %w", err)
 		}
 		labels = append(labels, day)
 		newVals = append(newVals, float64(n))
+		totalVals = append(totalVals, float64(total))
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -901,6 +908,7 @@ WHERE day >= date('now', ?) ORDER BY day`
 		Labels: labels,
 		Series: []SeriesLine{
 			{Name: "New IPs", Color: "#4e8cf7", Values: newVals},
+			{Name: "Total IPs", Color: "#f97316", Values: totalVals},
 		},
 	}, nil
 }
